@@ -7,7 +7,20 @@ import {viteSingleFile} from 'vite-plugin-singlefile';
 
 export default defineConfig(() => {
   const isSingleFile = process.env.VITE_SINGLE_FILE === 'true';
+  let appVersion = '1.0.0';
+  try {
+    const tauriConfPath = path.resolve(__dirname, 'src-tauri/tauri.conf.json');
+    if (fs.existsSync(tauriConfPath)) {
+      const parsed = JSON.parse(fs.readFileSync(tauriConfPath, 'utf-8'));
+      if (parsed?.version) appVersion = String(parsed.version);
+    }
+  } catch {
+    // fallback to default version
+  }
   return {
+    define: {
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

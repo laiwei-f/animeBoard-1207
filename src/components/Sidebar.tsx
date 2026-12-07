@@ -160,14 +160,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { key: '搁置', label: '搁置中', count: stats.paused, dot: 'bg-zinc-400' },
   ] as const;
 
+  const appVersion = (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0';
+
   return (
     <aside className="w-[252px] shrink-0 bg-[#fbfbfa] border-r border-zinc-200/90 flex flex-col h-full select-none">
       {/* Brand Lockup */}
       <div className="px-5 pt-5 pb-4 flex items-center justify-between border-b border-zinc-200/70">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-2.5 h-2.5 rounded-sm bg-gradient-to-br from-rose-500 to-amber-500 shrink-0" />
+        <div className="flex items-baseline gap-2 min-w-0">
+          <span className="w-2.5 h-2.5 rounded-sm bg-gradient-to-br from-rose-500 to-amber-500 shrink-0 self-center" />
           <span className="font-editorial text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap truncate">
             追番养肥看板
+          </span>
+          <span
+            className="font-mono-num text-[11px] font-medium text-zinc-400 shrink-0"
+            title={`当前版本 v${appVersion}`}
+          >
+            v{appVersion}
           </span>
         </div>
         {onCollapseSidebar && (

@@ -147,9 +147,12 @@
 仓库内置了开箱即用的 Windows 云端自动化构建工作流（[`.github/workflows/build.yml`](./.github/workflows/build.yml)），无需在本地配置 Rust 环境即可直接获取成品：
 
 1. 将本项目完整源码推送至 GitHub 仓库的 `main` 或 `master` 分支（或手动在 **Actions** 页触发 `workflow_dispatch`）；
-2. 进入仓库的 **Actions** 标签页，等待 `Build Anime Tracker Pro (Tauri Windows EXE)` 运行完成（自动执行环境配置、`npm run lint` 类型检查与 `npm run tauri:build`）；
-3. 构建成功后，在该次运行页面底部的 **Artifacts** 区域下载 `anime-tracker-pro-windows-exe`；
-4. 解压压缩包即可获得单文件绿色版 **`追番养肥看板Pro.exe`**，随处存放、双击运行。
+2. **自定义版本号与图标**：
+   - 修改 `src-tauri/tauri.conf.json` 中的 `"version"` 字段，即可同步更新界面左上角版本显示、Windows 文件属性版本号与输出 EXE 文件名；
+   - 将正方形图片命名为 `cover.png`（或 `cover.jpg` / `cover.jpeg` / `cover.webp`）上传到仓库根目录，云端编译会自动将其裁剪为透明圆角并生成全套程序图标；
+3. 进入仓库的 **Actions** 标签页，等待 `Build Anime Tracker Pro (Tauri Windows EXE)` 运行完成（自动执行圆角图标生成、`npm run lint` 类型检查与 `npm run tauri:build`）；
+4. 构建成功后，在该次运行页面底部的 **Artifacts** 区域下载 `anime-tracker-pro-windows-exe`；
+5. 解压压缩包即可获得单文件绿色版 **`追番养肥看板Pro_v{版本号}.exe`**，随处存放、双击运行。
 
 ---
 
