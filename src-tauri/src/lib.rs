@@ -961,8 +961,239 @@ async fn cmd_detect_browsers() -> Result<Vec<DetectedBrowser>, String> {
     Ok(list)
 }
 
+#[cfg(target_os = "windows")]
+mod win32_topmost {
+    use std::collections::HashSet;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const GW_OWNER: u32 = 4;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOPMOST: i32 = 0x0000_0008;
+    const HWND_TOPMOST: isize = -1;
+    const HWND_NOTOPMOST: isize = -2;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindow(h_wnd: isize) -> i32;
+        fn IsWindowVisible(h_wnd: isize) -> i32;
+        fn IsIconic(h_wnd: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(h_wnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindow(h_wnd: isize, u_cmd: u32) -> isize;
+        fn GetWindowTextLengthW(h_wnd: isize) -> i32;
+        fn GetWindowLongW(h_wnd: isize, n_index: i32) -> i32;
+        fn SetWindowPos(
+            h_wnd: isize,
+            h_wnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn OpenProcess(
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_process_id: u32,
+        ) -> isize;
+        fn QueryFullProcessImageNameW(
+            h_process: isize,
+            dw_flags: u32,
+            lp_exe_name: *mut u16,
+            lpdw_size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    struct EnumState {
+        target_exe_name: String,
+        self_pid: u32,
+        matched: Vec<isize>,
+    }
+
+    fn process_exe_filename(pid: u32) -> Option<String> {
+        unsafe {
+            let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if hproc == 0 {
+                return None;
+            }
+            let mut buf = [0u16; 1024];
+            let mut size = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut size);
+            CloseHandle(hproc);
+            if ok == 0 || size == 0 {
+                return None;
+            }
+            let path_os = OsString::from_wide(&buf[..size as usize]);
+            let path = Path::new(&path_os);
+            path.file_name()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        }
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: isize, l_param: isize) -> i32 {
+        if l_param == 0 {
+            return 0;
+        }
+        let state = &mut *(l_param as *mut EnumState);
+
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        if GetWindow(hwnd, GW_OWNER) != 0 {
+            return 1;
+        }
+        if GetWindowTextLengthW(hwnd) <= 0 {
+            return 1;
+        }
+
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == state.self_pid {
+            return 1;
+        }
+
+        if let Some(exe_name) = process_exe_filename(pid) {
+            if exe_name == state.target_exe_name {
+                state.matched.push(hwnd);
+            }
+        }
+        1
+    }
+
+    pub fn snapshot_browser_hwnds(target_exe_name: &str) -> HashSet<isize> {
+        let self_pid = unsafe { GetCurrentProcessId() };
+        let mut state = EnumState {
+            target_exe_name: target_exe_name.to_ascii_lowercase(),
+            self_pid,
+            matched: Vec::new(),
+        };
+        unsafe {
+            EnumWindows(enum_proc, &mut state as *mut EnumState as isize);
+        }
+        state.matched.into_iter().collect()
+    }
+
+    fn set_topmost_state(hwnd: isize, enable: bool) {
+        unsafe {
+            let insert_after = if enable { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            SetWindowPos(
+                hwnd,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    pub fn spawn_keep_above_board_watcher(
+        target_exe_name: String,
+        before_hwnds: HashSet<isize>,
+        board_hwnd: isize,
+    ) {
+        std::thread::spawn(move || {
+            let self_pid = unsafe { GetCurrentProcessId() };
+            let discovery_deadline = Instant::now() + Duration::from_secs(10);
+            let mut target_hwnd: isize = 0;
+
+            while Instant::now() < discovery_deadline {
+                std::thread::sleep(Duration::from_millis(120));
+                if board_hwnd != 0 && unsafe { IsWindow(board_hwnd) } == 0 {
+                    return;
+                }
+                let current = snapshot_browser_hwnds(&target_exe_name);
+                let mut candidates: Vec<isize> = current
+                    .into_iter()
+                    .filter(|h| !before_hwnds.contains(h))
+                    .collect();
+
+                if !candidates.is_empty() {
+                    let fg = unsafe { GetForegroundWindow() };
+                    target_hwnd = if candidates.contains(&fg) {
+                        fg
+                    } else {
+                        candidates.pop().unwrap_or(0)
+                    };
+                    if target_hwnd != 0 {
+                        break;
+                    }
+                }
+            }
+
+            if target_hwnd == 0 {
+                return;
+            }
+
+            loop {
+                let target_alive = unsafe { IsWindow(target_hwnd) } != 0;
+                let board_alive = board_hwnd == 0 || unsafe { IsWindow(board_hwnd) } != 0;
+                if !target_alive || !board_alive {
+                    if target_alive {
+                        let has_topmost = unsafe {
+                            (GetWindowLongW(target_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0
+                        };
+                        if has_topmost {
+                            set_topmost_state(target_hwnd, false);
+                        }
+                    }
+                    break;
+                }
+
+                let (visible, minimized, fg, has_topmost) = unsafe {
+                    (
+                        IsWindowVisible(target_hwnd) != 0,
+                        IsIconic(target_hwnd) != 0,
+                        GetForegroundWindow(),
+                        (GetWindowLongW(target_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
+                    )
+                };
+
+                let mut fg_pid: u32 = 0;
+                if fg != 0 {
+                    unsafe {
+                        GetWindowThreadProcessId(fg, &mut fg_pid);
+                    }
+                }
+
+                let is_board_active = fg != 0 && (fg == board_hwnd || fg_pid == self_pid);
+                let is_target_active = fg == target_hwnd;
+                let should_be_topmost =
+                    visible && !minimized && (is_board_active || is_target_active);
+
+                if should_be_topmost && !has_topmost {
+                    set_topmost_state(target_hwnd, true);
+                } else if !should_be_topmost && has_topmost {
+                    set_topmost_state(target_hwnd, false);
+                }
+
+                std::thread::sleep(Duration::from_millis(120));
+            }
+        });
+    }
+}
+
 #[tauri::command]
 async fn cmd_open_in_browser(
+    app: tauri::AppHandle,
     url: String,
     browser_exe: String,
     app_mode: Option<bool>,
@@ -986,6 +1217,31 @@ async fn cmd_open_in_browser(
         return Err(format!("找不到指定的浏览器程序: {exe_trimmed}"));
     }
 
+    #[cfg(target_os = "windows")]
+    let (target_exe_name, before_hwnds, board_hwnd) = if use_app {
+        let exe_name = Path::new(exe_trimmed)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let before = if !exe_name.is_empty() {
+            win32_topmost::snapshot_browser_hwnds(&exe_name)
+        } else {
+            std::collections::HashSet::new()
+        };
+        let board = app
+            .get_webview_window("main")
+            .or_else(|| app.webview_windows().into_values().next())
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+            .unwrap_or(0);
+        (exe_name, before, board)
+    } else {
+        (String::new(), std::collections::HashSet::new(), 0)
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = &app;
+
     let mut cmd = Command::new(exe_trimmed);
     if is_firefox {
         if use_app {
@@ -1001,6 +1257,11 @@ async fn cmd_open_in_browser(
 
     cmd.spawn()
         .map_err(|e| format!("启动指定浏览器失败: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    if use_app && !target_exe_name.is_empty() {
+        win32_topmost::spawn_keep_above_board_watcher(target_exe_name, before_hwnds, board_hwnd);
+    }
 
     Ok(())
 }

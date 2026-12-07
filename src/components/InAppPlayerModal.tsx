@@ -218,7 +218,7 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
                       void openTauriBrowserWindow(customUrl, onToast)
                     }
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-indigo-600 border border-indigo-500 text-white rounded-lg hover:bg-indigo-500 transition-colors whitespace-nowrap"
-                    title="用本机 Brave / Edge 以无地址栏纯净窗口播放（完全继承浏览器代理插件与登录态，专治地区限制）"
+                    title="用本机 Brave / Edge 以无地址栏纯净窗口播放（未关闭且未最小化时自动浮于看板上方，方便边看边写备注）"
                   >
                     <Globe className="w-3.5 h-3.5" />
                     <span>Brave/Edge 纯净窗</span>

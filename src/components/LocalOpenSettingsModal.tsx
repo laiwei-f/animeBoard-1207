@@ -232,7 +232,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
               >
                 <div className="font-semibold">Edge / Brave 纯净窗</div>
                 <div className={`text-[11px] mt-1 ${playerMode === 'browser_app' ? 'text-indigo-100' : 'text-zinc-500'}`}>
-                  直接复用本机 Brave / Edge 代理插件、登录态与独立窗播放，专治地区拦截
+                  复用本机 Brave / Edge 插件与登录态，未最小化时自动浮于看板上层，方便边看边写备注
                 </div>
               </button>
               <button
