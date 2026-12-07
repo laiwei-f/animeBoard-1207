@@ -19,6 +19,7 @@ import {
   getTauriInvoke,
   isLocalPath,
   openExternalOrLocalLink,
+  openTauriBrowserWindow,
   openTauriPlayerWindow,
   safeHref,
 } from '../utils/links';
@@ -214,10 +215,21 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
                   <button
                     type="button"
                     onClick={() =>
+                      void openTauriBrowserWindow(customUrl, onToast)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-indigo-600 border border-indigo-500 text-white rounded-lg hover:bg-indigo-500 transition-colors whitespace-nowrap"
+                    title="用本机 Brave / Edge 以无地址栏纯净窗口播放（完全继承浏览器代理插件与登录态，专治地区限制）"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Brave/Edge 纯净窗</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
                       void openTauriPlayerWindow(customUrl, currentLink?.label || session.title, onToast, false)
                     }
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 border border-emerald-500 text-white rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
-                    title="用程序内原生顶层窗口加载原网页，解决防嵌套空白、登录态与 VPN 站点无法播放的问题"
+                    title="用程序内原生顶层窗口加载原网页，解决防嵌套空白与普通登录态"
                   >
                     <AppWindow className="w-3.5 h-3.5" />
                     <span>内置独立窗播放</span>

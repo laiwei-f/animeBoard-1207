@@ -131,15 +131,55 @@ export function getTauriInvoke(): ((cmd: string, args?: Record<string, unknown>)
 }
 
 export const PLAYER_WINDOW_MODE_KEY = 'anime_tracker_player_window_mode';
-export type PlayerWindowMode = 'native_window' | 'modal_iframe';
+export const BROWSER_PLAYER_CFG_KEY = 'anime_tracker_browser_player_cfg';
+export type PlayerWindowMode = 'native_window' | 'browser_app' | 'modal_iframe';
+
+export interface DetectedBrowser {
+  id: string;
+  name: string;
+  exePath: string;
+  supportsAppMode: boolean;
+}
+
+export interface BrowserPlayerConfig {
+  browserId: string;
+  browserName: string;
+  browserExe: string;
+  appMode: boolean;
+}
 
 export function getPlayerWindowMode(): PlayerWindowMode {
   const v = safeGetLS(PLAYER_WINDOW_MODE_KEY);
-  return v === 'modal_iframe' ? 'modal_iframe' : 'native_window';
+  if (v === 'modal_iframe') return 'modal_iframe';
+  if (v === 'browser_app') return 'browser_app';
+  return 'native_window';
 }
 
 export function setPlayerWindowMode(mode: PlayerWindowMode): void {
   safeSetLS(PLAYER_WINDOW_MODE_KEY, mode);
+}
+
+export function getBrowserPlayerConfig(): BrowserPlayerConfig {
+  try {
+    const parsed = JSON.parse(safeGetLS(BROWSER_PLAYER_CFG_KEY) || '{}') as Partial<BrowserPlayerConfig>;
+    return {
+      browserId: String(parsed.browserId || 'auto'),
+      browserName: String(parsed.browserName || '自动优先 Brave / Edge'),
+      browserExe: String(parsed.browserExe || ''),
+      appMode: parsed.appMode !== false,
+    };
+  } catch {
+    return {
+      browserId: 'auto',
+      browserName: '自动优先 Brave / Edge',
+      browserExe: '',
+      appMode: true,
+    };
+  }
+}
+
+export function setBrowserPlayerConfig(cfg: BrowserPlayerConfig): void {
+  safeSetLS(BROWSER_PLAYER_CFG_KEY, JSON.stringify(cfg));
 }
 
 export async function openTauriPlayerWindow(
@@ -156,6 +196,47 @@ export async function openTauriPlayerWindow(
     return true;
   } catch (err) {
     onToast?.(`打开内置播放窗失败：${String(err)}`);
+    return false;
+  }
+}
+
+export async function openTauriBrowserWindow(
+  url: string,
+  onToast?: (msg: string) => void,
+  overrideCfg?: Partial<BrowserPlayerConfig>
+): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  const href = safeHref(url);
+  if (!invoke || !href) return false;
+  try {
+    const saved = getBrowserPlayerConfig();
+    let browserExe = (overrideCfg?.browserExe ?? saved.browserExe).trim();
+    let browserName = overrideCfg?.browserName ?? saved.browserName;
+    const appMode = overrideCfg?.appMode ?? saved.appMode;
+
+    if (!browserExe) {
+      const detected = (await invoke('cmd_detect_browsers')) as DetectedBrowser[];
+      if (Array.isArray(detected) && detected.length > 0) {
+        const preferred =
+          detected.find((b) => b.id === 'brave') ||
+          detected.find((b) => b.id === 'edge') ||
+          detected[0];
+        browserExe = preferred.exePath;
+        browserName = preferred.name;
+      }
+    }
+
+    await invoke('cmd_open_in_browser', {
+      url: href,
+      browserExe,
+      appMode,
+    });
+    if (browserExe) {
+      onToast?.(`已用 ${browserName}${appMode ? ' (纯净独立窗)' : ''} 打开播放`);
+    }
+    return true;
+  } catch (err) {
+    onToast?.(`启动指定浏览器播放失败：${String(err)}`);
     return false;
   }
 }

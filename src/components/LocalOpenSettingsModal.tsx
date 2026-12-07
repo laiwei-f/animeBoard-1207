@@ -15,10 +15,14 @@ import {
   buildHelperInstallCmd,
   buildHelperUninstallCmd,
   downloadTextFile,
+  getBrowserPlayerConfig,
   getPlayerWindowMode,
   getTauriInvoke,
   openLocalWithAction,
+  setBrowserPlayerConfig,
   setPlayerWindowMode,
+  type BrowserPlayerConfig,
+  type DetectedBrowser,
   type PlayerWindowMode,
 } from '../utils/links';
 
@@ -64,6 +68,8 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
 }) => {
   const invoke = getTauriInvoke();
   const [playerMode, setPlayerMode] = useState<PlayerWindowMode>(() => getPlayerWindowMode());
+  const [browserCfg, setBrowserCfg] = useState<BrowserPlayerConfig>(() => getBrowserPlayerConfig());
+  const [detectedBrowsers, setDetectedBrowsers] = useState<DetectedBrowser[]>([]);
   const [netCfg, setNetCfg] = useState<NetworkConfig>({
     proxyServer: '',
     disableQuic: true,
@@ -106,6 +112,13 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
         }
       })
       .catch(() => {});
+    invoke('cmd_detect_browsers')
+      .then((res) => {
+        if (Array.isArray(res)) {
+          setDetectedBrowsers(res as DetectedBrowser[]);
+        }
+      })
+      .catch(() => {});
     void runProxyDetect();
   }, [open, invoke, runProxyDetect]);
 
@@ -114,11 +127,18 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
   const handleSelectPlayerMode = (mode: PlayerWindowMode) => {
     setPlayerMode(mode);
     setPlayerWindowMode(mode);
-    onToast(
+    const desc =
       mode === 'native_window'
-        ? '已切换为：内置独立播放窗（防拦截、完整支持登录与 VPN）'
-        : '已切换为：弹窗内嵌播放器（毛玻璃防打扰）'
-    );
+        ? '已切换为：内置独立播放窗 (WebView2)'
+        : mode === 'browser_app'
+          ? '已切换为：Edge / Brave 纯净独立窗（直接复用浏览器代理插件与登录态）'
+          : '已切换为：弹窗内嵌播放器（毛玻璃遮罩）';
+    onToast(desc);
+  };
+
+  const updateBrowserCfg = (next: BrowserPlayerConfig) => {
+    setBrowserCfg(next);
+    setBrowserPlayerConfig(next);
   };
 
   const handleSaveNetwork = async (restartAfter: boolean) => {
@@ -186,7 +206,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
               <AppWindow className="w-4 h-4 text-indigo-600" />
               <span>程序内网页视频播放方式</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 type="button"
                 onClick={() => handleSelectPlayerMode('native_window')}
@@ -196,9 +216,23 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                     : 'border-zinc-200 bg-white hover:border-indigo-300'
                 }`}
               >
-                <div className="font-semibold">内置独立播放窗（EXE 推荐）</div>
+                <div className="font-semibold">内置独立播放窗</div>
                 <div className={`text-[11px] mt-1 ${playerMode === 'native_window' ? 'text-indigo-100' : 'text-zinc-500'}`}>
-                  程序内原生顶层窗口播放，不受网站防嵌入/Cookie 限制，完整支持 VPN 与会员画质
+                  程序内置 WebView2 窗口，不依赖外部浏览器
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPlayerMode('browser_app')}
+                className={`p-3 rounded-xl border text-left transition-all ${
+                  playerMode === 'browser_app'
+                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                    : 'border-zinc-200 bg-white hover:border-indigo-300'
+                }`}
+              >
+                <div className="font-semibold">Edge / Brave 纯净窗</div>
+                <div className={`text-[11px] mt-1 ${playerMode === 'browser_app' ? 'text-indigo-100' : 'text-zinc-500'}`}>
+                  直接复用本机 Brave / Edge 代理插件、登录态与独立窗播放，专治地区拦截
                 </div>
               </button>
               <button
@@ -210,12 +244,93 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                     : 'border-zinc-200 bg-white hover:border-indigo-300'
                 }`}
               >
-                <div className="font-semibold">弹窗内嵌播放（毛玻璃遮罩）</div>
+                <div className="font-semibold">弹窗内嵌（毛玻璃）</div>
                 <div className={`text-[11px] mt-1 ${playerMode === 'modal_iframe' ? 'text-indigo-100' : 'text-zinc-500'}`}>
-                  播放区域外全屏毛玻璃遮挡防打扰，适合直链视频与允许 iframe 嵌入的网页
+                  播放区域外全屏毛玻璃遮挡防打扰，适合直链视频
                 </div>
               </button>
             </div>
+
+            {invoke && (
+              <div className="bg-white/90 border border-indigo-200/80 rounded-lg p-3 space-y-2 text-[11px]">
+                <div className="font-medium text-zinc-800">
+                  指定调用浏览器（当内置窗受地区/账号限制时，可直接切换为 Brave / Edge 独立播放窗）：
+                </div>
+                {detectedBrowsers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateBrowserCfg({
+                          ...browserCfg,
+                          browserId: 'auto',
+                          browserName: '自动优先 Brave / Edge',
+                          browserExe: '',
+                        })
+                      }
+                      className={`px-2 py-1 rounded border transition-colors ${
+                        !browserCfg.browserExe
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      自动优先 Brave / Edge
+                    </button>
+                    {detectedBrowsers.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => {
+                          updateBrowserCfg({
+                            ...browserCfg,
+                            browserId: b.id,
+                            browserName: b.name,
+                            browserExe: b.exePath,
+                          });
+                          onToast(`已选定播放器内核：${b.name}`);
+                        }}
+                        className={`px-2 py-1 rounded border transition-colors ${
+                          browserCfg.browserExe === b.exePath
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-indigo-300'
+                        }`}
+                        title={b.exePath}
+                      >
+                        {b.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <label className="block space-y-1">
+                  <span className="text-zinc-500">浏览器可执行文件路径（留空则自动按 Brave -&gt; Edge 顺序寻找）</span>
+                  <input
+                    type="text"
+                    value={browserCfg.browserExe}
+                    onChange={(e) =>
+                      updateBrowserCfg({
+                        ...browserCfg,
+                        browserId: 'custom',
+                        browserName: '自定义浏览器',
+                        browserExe: e.target.value,
+                      })
+                    }
+                    placeholder="例如 C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
+                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md font-mono-num focus:outline-none focus:border-indigo-500"
+                  />
+                </label>
+
+                <label className="flex items-center gap-2 cursor-pointer select-none text-zinc-700">
+                  <input
+                    type="checkbox"
+                    checked={browserCfg.appMode}
+                    onChange={(e) => updateBrowserCfg({ ...browserCfg, appMode: e.target.checked })}
+                    className="rounded border-zinc-300"
+                  />
+                  <span>使用无地址栏纯净应用窗口模式启动（--app 模式，观感与独立播放器一致）</span>
+                </label>
+              </div>
+            )}
           </div>
 
           {invoke && (

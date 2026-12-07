@@ -58,6 +58,15 @@ pub struct WindowsProxyDetection {
     pub detected_ports: Vec<DetectedProxyPort>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedBrowser {
+    pub id: String,
+    pub name: String,
+    pub exe_path: String,
+    pub supports_app_mode: bool,
+}
+
 fn sanitize_proxy_arg(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -222,6 +231,9 @@ fn apply_startup_network_args() {
     }
     if cfg.block_webrtc_leak {
         args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string());
+    }
+    if cfg.prevent_dns_leak {
+        args.push("--disable-features=DnsOverHttps,UseDnsHttpsSvcb".to_string());
     }
 
     let effective_proxy = sanitize_proxy_arg(&cfg.proxy_server).or_else(|| {
@@ -671,6 +683,144 @@ async fn cmd_open_external_url(url: String) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn find_exe_via_reg_app_paths(exe_name: &str) -> Option<String> {
+    let subkeys = [
+        format!(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"),
+        format!(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"),
+    ];
+    for key in subkeys {
+        if let Ok(out) = Command::new("reg")
+            .args(["query", &key, "/ve"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if let Some(idx) = line.find("REG_SZ") {
+                    let raw = line[idx + 6..].trim().trim_matches('"');
+                    if !raw.is_empty() && Path::new(raw).exists() {
+                        return Some(raw.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_browser_exe(exe_name: &str, rel_paths: &[&str]) -> Option<String> {
+    let roots = ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"];
+    for env_key in roots {
+        if let Ok(root) = std::env::var(env_key) {
+            for rel in rel_paths {
+                let candidate = PathBuf::from(&root).join(rel);
+                if candidate.exists() {
+                    return Some(candidate.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    find_exe_via_reg_app_paths(exe_name)
+}
+
+#[tauri::command]
+async fn cmd_detect_browsers() -> Result<Vec<DetectedBrowser>, String> {
+    let mut list = Vec::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        let specs: &[(&str, &str, &str, &[&str], bool)] = &[
+            (
+                "brave",
+                "Brave 浏览器",
+                "brave.exe",
+                &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
+                true,
+            ),
+            (
+                "edge",
+                "Microsoft Edge",
+                "msedge.exe",
+                &[r"Microsoft\Edge\Application\msedge.exe"],
+                true,
+            ),
+            (
+                "firefox",
+                "Mozilla Firefox",
+                "firefox.exe",
+                &[r"Mozilla Firefox\firefox.exe"],
+                false,
+            ),
+            (
+                "chrome",
+                "Google Chrome",
+                "chrome.exe",
+                &[r"Google\Chrome\Application\chrome.exe"],
+                true,
+            ),
+        ];
+
+        for &(id, name, exe_name, rels, supports_app) in specs {
+            if let Some(path) = find_windows_browser_exe(exe_name, rels) {
+                list.push(DetectedBrowser {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    exe_path: path,
+                    supports_app_mode: supports_app,
+                });
+            }
+        }
+    }
+
+    Ok(list)
+}
+
+#[tauri::command]
+async fn cmd_open_in_browser(
+    url: String,
+    browser_exe: String,
+    app_mode: Option<bool>,
+) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err("仅支持打开 http/https 网页地址".to_string());
+    }
+
+    let exe_trimmed = browser_exe.trim();
+    if exe_trimmed.is_empty() {
+        return cmd_open_external_url(trimmed.to_string()).await;
+    }
+
+    let exe_lower = exe_trimmed.to_ascii_lowercase();
+    let use_app = app_mode.unwrap_or(true);
+    let is_firefox = exe_lower.contains("firefox");
+
+    if (exe_trimmed.contains('\\') || exe_trimmed.contains('/')) && !Path::new(exe_trimmed).exists() {
+        return Err(format!("找不到指定的浏览器程序: {exe_trimmed}"));
+    }
+
+    let mut cmd = Command::new(exe_trimmed);
+    if is_firefox {
+        if use_app {
+            cmd.arg("-new-window").arg(trimmed);
+        } else {
+            cmd.arg(trimmed);
+        }
+    } else if use_app {
+        cmd.arg(format!("--app={trimmed}"));
+    } else {
+        cmd.arg(trimmed);
+    }
+
+    cmd.spawn()
+        .map_err(|e| format!("启动指定浏览器失败: {e}"))?;
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     apply_startup_network_args();
@@ -687,8 +837,10 @@ pub fn run() {
             cmd_get_network_config,
             cmd_save_network_config,
             cmd_detect_windows_proxy,
+            cmd_detect_browsers,
             cmd_restart_app,
             cmd_open_player_window,
+            cmd_open_in_browser,
             cmd_open_local_target,
             cmd_open_external_url,
         ])
