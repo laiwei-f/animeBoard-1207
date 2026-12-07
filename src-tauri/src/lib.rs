@@ -193,6 +193,30 @@ fn contained_fullscreen_script(only_subframes: bool) -> String {
         }
       } catch (_) {}
     };
+    var makeFakeWin = function() {
+      var fw = {
+        closed: false,
+        focus: function() {},
+        close: function() {},
+        document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} }
+      };
+      var locObj = {
+        set href(v) { navToUrl(v); },
+        get href() { return location.href; },
+        assign: navToUrl,
+        replace: navToUrl
+      };
+      try {
+        Object.defineProperty(fw, 'location', {
+          configurable: true,
+          get: function() { return locObj; },
+          set: function(v) { navToUrl(v); }
+        });
+      } catch (_) {
+        fw.location = locObj;
+      }
+      return fw;
+    };
     try {
       window.open = function(url) {
         var s = url ? String(url).trim() : '';
@@ -200,27 +224,21 @@ fn contained_fullscreen_script(only_subframes: bool) -> String {
           navToUrl(s);
           return window;
         }
-        return {
-          closed: false,
-          focus: function() {},
-          close: function() {},
-          document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} },
-          location: {
-            set href(v) { navToUrl(v); },
-            get href() { return location.href; },
-            assign: navToUrl,
-            replace: navToUrl
-          }
-        };
+        return makeFakeWin();
       };
     } catch (_) {}
 
+    var resolveBaseTarget = function() {
+      var b = document.querySelector('base[target]');
+      return b ? (b.getAttribute('target') || '').trim().toLowerCase() : '';
+    };
+
     document.addEventListener('click', function(e) {
-      var target = e.target;
-      if (!target || !target.closest) return;
-      var anchor = target.closest('a');
+      var rawTarget = (e.composedPath && e.composedPath()[0]) || e.target;
+      if (!rawTarget || !rawTarget.closest) return;
+      var anchor = rawTarget.closest('a');
       if (!anchor) return;
-      var tgt = (anchor.getAttribute('target') || '').trim().toLowerCase();
+      var tgt = (anchor.getAttribute('target') || resolveBaseTarget() || '').trim().toLowerCase();
       if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
         var rawHref = (anchor.getAttribute('href') || '').trim();
         if (rawHref && rawHref !== '#' && !/^javascript:/i.test(rawHref)) {
@@ -236,7 +254,7 @@ fn contained_fullscreen_script(only_subframes: bool) -> String {
     document.addEventListener('submit', function(e) {
       var form = e.target;
       if (form && form.tagName === 'FORM') {
-        var tgt = (form.getAttribute('target') || '').trim().toLowerCase();
+        var tgt = (form.getAttribute('target') || resolveBaseTarget() || '').trim().toLowerCase();
         if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
           form.setAttribute('target', ONLY_SUBFRAMES ? '_self' : '_top');
         }
@@ -444,7 +462,10 @@ fn find_startup_network_config() -> NetworkConfig {
     NetworkConfig::default()
 }
 
-fn collect_network_browser_args(cfg: &NetworkConfig) -> Vec<String> {
+fn collect_network_browser_args(
+    cfg: &NetworkConfig,
+    include_host_resolver_rules: bool,
+) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if cfg.disable_quic {
         args.push("--disable-quic".to_string());
@@ -467,7 +488,10 @@ fn collect_network_browser_args(cfg: &NetworkConfig) -> Vec<String> {
 
     if let Some(proxy) = effective_proxy {
         args.push(format!("--proxy-server={proxy}"));
-        if cfg.prevent_dns_leak {
+        // Full Chromium browsers (Edge/Brave/Chrome) show a top warning infobar when
+        // --host-resolver-rules is present; WebView2 does not show infobars and keeps it,
+        // while external browsers already route DNS remotely through --proxy-server.
+        if include_host_resolver_rules && cfg.prevent_dns_leak {
             let host = extract_proxy_host(&proxy);
             let mut rules = String::from("MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
             if !host.eq_ignore_ascii_case("localhost") && host != "127.0.0.1" {
@@ -493,7 +517,7 @@ fn apply_startup_network_args() {
     }
 
     args.push("--autoplay-policy=no-user-gesture-required".to_string());
-    for a in collect_network_browser_args(&cfg) {
+    for a in collect_network_browser_args(&cfg, true) {
         if a.starts_with("--host-resolver-rules=") {
             args.push(format!("\"{a}\""));
         } else {
@@ -1291,21 +1315,36 @@ mod cdp_guard {
     use std::collections::{HashMap, HashSet};
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    static PROFILE_PORTS: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+    struct PortEntry {
+        port: u16,
+        guard_running: Arc<AtomicBool>,
+    }
 
-    fn ports_map() -> &'static Mutex<HashMap<String, u16>> {
+    static PROFILE_PORTS: OnceLock<Mutex<HashMap<String, PortEntry>>> = OnceLock::new();
+
+    fn ports_map() -> &'static Mutex<HashMap<String, PortEntry>> {
         PROFILE_PORTS.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    pub fn get_active_or_allocate_port(profile_key: &str) -> (u16, bool) {
+    pub fn acquire_profile_port(profile_key: &str) -> (u16, Option<Arc<AtomicBool>>) {
         let mut guard = ports_map().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(&existing) = guard.get(profile_key) {
-            let addr = SocketAddr::from(([127, 0, 0, 1], existing));
+        if let Some(entry) = guard.get(profile_key) {
+            let addr = SocketAddr::from(([127, 0, 0, 1], entry.port));
             if TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok() {
-                return (existing, true);
+                let spawn_flag = if entry
+                    .guard_running
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    Some(entry.guard_running.clone())
+                } else {
+                    None
+                };
+                return (entry.port, spawn_flag);
             }
         }
         let fresh = TcpListener::bind("127.0.0.1:0")
@@ -1313,8 +1352,22 @@ mod cdp_guard {
             .and_then(|l| l.local_addr().ok())
             .map(|a| a.port())
             .unwrap_or(9333);
-        guard.insert(profile_key.to_string(), fresh);
-        (fresh, false)
+        let running = Arc::new(AtomicBool::new(true));
+        guard.insert(
+            profile_key.to_string(),
+            PortEntry {
+                port: fresh,
+                guard_running: running.clone(),
+            },
+        );
+        (fresh, Some(running))
+    }
+
+    struct GuardReset(Arc<AtomicBool>);
+    impl Drop for GuardReset {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
     }
 
     const STAY_IN_WINDOW_JS: &str = r#"
@@ -1334,6 +1387,30 @@ mod cdp_guard {
       }
     } catch (_) {}
   }
+  function makeFakeWin() {
+    var fw = {
+      closed: false,
+      focus: function() {},
+      close: function() {},
+      document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} }
+    };
+    var locObj = {
+      set href(v) { navTop(v); },
+      get href() { return location.href; },
+      assign: navTop,
+      replace: navTop
+    };
+    try {
+      Object.defineProperty(fw, 'location', {
+        configurable: true,
+        get: function() { return locObj; },
+        set: function(v) { navTop(v); }
+      });
+    } catch (_) {
+      fw.location = locObj;
+    }
+    return fw;
+  }
   try {
     window.open = function(url) {
       var s = url ? String(url).trim() : '';
@@ -1341,26 +1418,19 @@ mod cdp_guard {
         navTop(s);
         return window;
       }
-      return {
-        closed: false,
-        focus: function() {},
-        close: function() {},
-        document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} },
-        location: {
-          set href(v) { navTop(v); },
-          get href() { return location.href; },
-          assign: navTop,
-          replace: navTop
-        }
-      };
+      return makeFakeWin();
     };
   } catch (_) {}
+  function resolveBaseTarget() {
+    var b = document.querySelector('base[target]');
+    return b ? (b.getAttribute('target') || '').trim().toLowerCase() : '';
+  }
   document.addEventListener('click', function(e) {
-    var target = e.target;
-    if (!target || !target.closest) return;
-    var anchor = target.closest('a');
+    var rawTarget = (e.composedPath && e.composedPath()[0]) || e.target;
+    if (!rawTarget || !rawTarget.closest) return;
+    var anchor = rawTarget.closest('a');
     if (!anchor) return;
-    var tgt = (anchor.getAttribute('target') || '').trim().toLowerCase();
+    var tgt = (anchor.getAttribute('target') || resolveBaseTarget() || '').trim().toLowerCase();
     if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
       var rawHref = (anchor.getAttribute('href') || '').trim();
       if (rawHref && rawHref !== '#' && !/^javascript:/i.test(rawHref)) {
@@ -1373,9 +1443,9 @@ mod cdp_guard {
     }
   }, true);
   document.addEventListener('auxclick', function(e) {
-    var target = e.target;
-    if (!target || !target.closest) return;
-    var anchor = target.closest('a');
+    var rawTarget = (e.composedPath && e.composedPath()[0]) || e.target;
+    if (!rawTarget || !rawTarget.closest) return;
+    var anchor = rawTarget.closest('a');
     if (anchor && anchor.href && /^https?:/i.test(anchor.href)) {
       e.preventDefault();
       e.stopPropagation();
@@ -1385,7 +1455,7 @@ mod cdp_guard {
   document.addEventListener('submit', function(e) {
     var form = e.target;
     if (form && form.tagName === 'FORM') {
-      var tgt = (form.getAttribute('target') || '').trim().toLowerCase();
+      var tgt = (form.getAttribute('target') || resolveBaseTarget() || '').trim().toLowerCase();
       if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
         form.setAttribute('target', '_top');
       }
@@ -1420,6 +1490,7 @@ mod cdp_guard {
         let req = format!(
             "GET {ws_path} HTTP/1.1\r\n\
              Host: 127.0.0.1:{port}\r\n\
+             Origin: http://127.0.0.1:{port}\r\n\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -1570,9 +1641,10 @@ mod cdp_guard {
         let _ = ws_send_frame(stream, 0x1, msg.to_string().as_bytes());
     }
 
-    pub fn spawn_clean_browser_cdp_guard(port: u16) {
+    pub fn spawn_clean_browser_cdp_guard(port: u16, running_flag: Arc<AtomicBool>) {
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(12);
+            let _reset_on_exit = GuardReset(running_flag);
+            let deadline = Instant::now() + Duration::from_secs(20);
             let mut ws_path: Option<String> = None;
             while Instant::now() < deadline {
                 if let Some(p) = fetch_browser_ws_path(port) {
@@ -1864,7 +1936,7 @@ async fn cmd_open_in_browser(
 
     let mut cmd = Command::new(exe_trimmed);
     #[cfg(target_os = "windows")]
-    let mut spawn_cdp_port: Option<u16> = None;
+    let mut spawn_cdp_guard: Option<(u16, std::sync::Arc<std::sync::atomic::AtomicBool>)> = None;
 
     if is_firefox {
         if use_app {
@@ -1884,18 +1956,20 @@ async fn cmd_open_in_browser(
                 let profile_dir = base_dir.join("CleanBrowserProfile").join(&browser_stem);
                 if fs::create_dir_all(&profile_dir).is_ok() {
                     let profile_key = profile_dir.to_string_lossy().to_string();
-                    let (port, already_alive) = cdp_guard::get_active_or_allocate_port(&profile_key);
+                    let (port, maybe_flag) = cdp_guard::acquire_profile_port(&profile_key);
                     cmd.arg(format!("--user-data-dir={profile_key}"));
                     cmd.arg(format!("--remote-debugging-port={port}"));
-                    cmd.arg("--remote-allow-origins=*");
+                    cmd.arg(format!("--remote-allow-origins=http://127.0.0.1:{port}"));
                     cmd.arg("--no-first-run");
                     cmd.arg("--no-default-browser-check");
-                    let net_cfg = find_startup_network_config();
-                    for a in collect_network_browser_args(&net_cfg) {
+                    cmd.arg("--autoplay-policy=no-user-gesture-required");
+                    let net_cfg = read_network_config_from_path(&base_dir.join(NETWORK_CFG_NAME))
+                        .unwrap_or_else(find_startup_network_config);
+                    for a in collect_network_browser_args(&net_cfg, false) {
                         cmd.arg(a);
                     }
-                    if !already_alive {
-                        spawn_cdp_port = Some(port);
+                    if let Some(flag) = maybe_flag {
+                        spawn_cdp_guard = Some((port, flag));
                     }
                 }
             }
@@ -1910,8 +1984,8 @@ async fn cmd_open_in_browser(
 
     #[cfg(target_os = "windows")]
     {
-        if let Some(port) = spawn_cdp_port {
-            cdp_guard::spawn_clean_browser_cdp_guard(port);
+        if let Some((port, flag)) = spawn_cdp_guard {
+            cdp_guard::spawn_clean_browser_cdp_guard(port, flag);
         }
         if use_app && !target_exe_name.is_empty() {
             win32_topmost::spawn_keep_above_board_watcher(target_exe_name, before_hwnds, board_hwnd);
