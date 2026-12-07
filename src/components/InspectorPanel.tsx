@@ -937,7 +937,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {item.resolvedLinks.length > 0 ? (
                 <ReadLinks
                   links={item.resolvedLinks}
-                  fallbackLabel="打开链接"
+                  fallbackLabel={item.isMediaOnly ? '阅读' : '观看'}
                   localOpenMode={localOpenMode}
                   openerCfg={openerCfg}
                   onToast={onToast}

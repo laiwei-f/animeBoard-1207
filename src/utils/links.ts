@@ -130,6 +130,35 @@ export function getTauriInvoke(): ((cmd: string, args?: Record<string, unknown>)
   return null;
 }
 
+export const PLAYER_WINDOW_MODE_KEY = 'anime_tracker_player_window_mode';
+export type PlayerWindowMode = 'native_window' | 'modal_iframe';
+
+export function getPlayerWindowMode(): PlayerWindowMode {
+  const v = safeGetLS(PLAYER_WINDOW_MODE_KEY);
+  return v === 'modal_iframe' ? 'modal_iframe' : 'native_window';
+}
+
+export function setPlayerWindowMode(mode: PlayerWindowMode): void {
+  safeSetLS(PLAYER_WINDOW_MODE_KEY, mode);
+}
+
+export async function openTauriPlayerWindow(
+  url: string,
+  title: string,
+  onToast?: (msg: string) => void
+): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  const href = safeHref(url);
+  if (!invoke || !href) return false;
+  try {
+    await invoke('cmd_open_player_window', { url: href, title });
+    return true;
+  } catch (err) {
+    onToast?.(`打开内置播放窗失败：${String(err)}`);
+    return false;
+  }
+}
+
 export function launchProtocol(href: string): void {
   const a = document.createElement('a');
   a.href = href;

@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
 import type { LinkItem, OpenerConfig } from '../types';
 import { InAppPlayerModal } from '../components/InAppPlayerModal';
+import { getPlayerWindowMode, getTauriInvoke, openTauriPlayerWindow } from '../utils/links';
+import { resolvePlayableMedia } from '../utils/player';
 
 export interface PlayerSession {
   title: string;
@@ -23,9 +25,21 @@ export const PlayerProvider: React.FC<{
 }> = ({ children, localOpenMode, openerCfg, onToast }) => {
   const [session, setSession] = useState<PlayerSession | null>(null);
 
-  const openInAppPlayer = useCallback((next: PlayerSession) => {
-    setSession(next);
-  }, []);
+  const openInAppPlayer = useCallback(
+    (next: PlayerSession) => {
+      const target = next.links[Math.max(0, Math.min(next.links.length - 1, next.initialIndex))] || next.links[0];
+      const media = target?.url ? resolvePlayableMedia(target.url) : null;
+      const inTauri = Boolean(getTauriInvoke());
+
+      if (inTauri && target?.url && media && media.mode !== 'video' && getPlayerWindowMode() === 'native_window') {
+        void openTauriPlayerWindow(target.url, target.label || next.title, onToast);
+        return;
+      }
+
+      setSession(next);
+    },
+    [onToast]
+  );
 
   const closeInAppPlayer = useCallback(() => {
     setSession(null);

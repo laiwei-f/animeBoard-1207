@@ -8,15 +8,25 @@ export interface PlayableMediaInfo {
   supportsEmbedTip: boolean;
 }
 
-const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|m4v|mov|m3u8)(?:[?#].*)?$/i;
+const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|m4v|mov)(?:[?#].*)?$/i;
+const HLS_EXT_RE = /\.m3u8(?:[?#].*)?$/i;
+
+function supportsNativeHls(): boolean {
+  try {
+    const v = document.createElement('video');
+    return v.canPlayType('application/vnd.apple.mpegurl') !== '';
+  } catch {
+    return false;
+  }
+}
 
 const VIDEO_SITE_HINT_RE =
-  /(bilibili\.com|b23\.tv|youtube\.com|youtu\.be|vimeo\.com|acfun\.cn|nicovideo\.jp|iqiyi\.com|v\.qq\.com|youku\.com|mgtv\.com|ani\.gamer\.com\.tw|bahamut\.com\.tw|player\.|\/embed\/|\/play\/|\/watch)/i;
+  /(bilibili\.com|b23\.tv|youtube\.com|youtu\.be|vimeo\.com|acfun\.cn|nicovideo\.jp|iqiyi\.com|v\.qq\.com|youku\.com|mgtv\.com|ani\.gamer\.com\.tw|bahamut\.com\.tw|crunchyroll\.com|netflix\.com|disneyplus\.com|player\.|\/embed\/|\/play\/|\/watch)/i;
 
 export function isLikelyVideoLink(url?: string, fallbackLabel?: string): boolean {
   const u = String(url || '').trim();
   if (!u || isLocalPath(u)) return false;
-  if (DIRECT_VIDEO_EXT_RE.test(u)) return true;
+  if (DIRECT_VIDEO_EXT_RE.test(u) || HLS_EXT_RE.test(u)) return true;
   if (VIDEO_SITE_HINT_RE.test(u)) return true;
   return fallbackLabel === '观看';
 }
@@ -33,7 +43,7 @@ export function resolvePlayableMedia(rawUrl: string): PlayableMediaInfo {
     };
   }
 
-  if (DIRECT_VIDEO_EXT_RE.test(href)) {
+  if (DIRECT_VIDEO_EXT_RE.test(href) || (HLS_EXT_RE.test(href) && supportsNativeHls())) {
     return {
       originalUrl: rawUrl,
       embedUrl: href,

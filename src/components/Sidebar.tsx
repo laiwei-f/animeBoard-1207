@@ -574,7 +574,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 text-left"
             >
               <Laptop className="w-3.5 h-3.5 shrink-0 text-sky-600" />
-              <span className="truncate">本地设置</span>
+              <span className="truncate">本地/代理</span>
             </button>
             <button
               type="button"

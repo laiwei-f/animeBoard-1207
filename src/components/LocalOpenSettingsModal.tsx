@@ -1,12 +1,22 @@
-import React from 'react';
-import { Download, FolderOpen, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AppWindow, Download, FolderOpen, Globe, RotateCw, ShieldAlert, X } from 'lucide-react';
 import type { OpenerConfig } from '../types';
 import {
   buildHelperInstallCmd,
   buildHelperUninstallCmd,
   downloadTextFile,
+  getPlayerWindowMode,
+  getTauriInvoke,
   openLocalWithAction,
+  setPlayerWindowMode,
+  type PlayerWindowMode,
 } from '../utils/links';
+
+interface NetworkConfig {
+  proxyServer: string;
+  disableQuic: boolean;
+  ignoreCertErrors: boolean;
+}
 
 interface LocalOpenSettingsModalProps {
   open: boolean;
@@ -27,7 +37,60 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
   onChangeOpenerCfg,
   onToast,
 }) => {
+  const invoke = getTauriInvoke();
+  const [playerMode, setPlayerMode] = useState<PlayerWindowMode>(() => getPlayerWindowMode());
+  const [netCfg, setNetCfg] = useState<NetworkConfig>({
+    proxyServer: '',
+    disableQuic: false,
+    ignoreCertErrors: false,
+  });
+  const [savingNet, setSavingNet] = useState(false);
+
+  useEffect(() => {
+    if (!open || !invoke) return;
+    invoke('cmd_get_network_config')
+      .then((res) => {
+        if (res && typeof res === 'object') {
+          const r = res as Partial<NetworkConfig>;
+          setNetCfg({
+            proxyServer: String(r.proxyServer || ''),
+            disableQuic: Boolean(r.disableQuic),
+            ignoreCertErrors: Boolean(r.ignoreCertErrors),
+          });
+        }
+      })
+      .catch(() => {});
+  }, [open, invoke]);
+
   if (!open) return null;
+
+  const handleSelectPlayerMode = (mode: PlayerWindowMode) => {
+    setPlayerMode(mode);
+    setPlayerWindowMode(mode);
+    onToast(
+      mode === 'native_window'
+        ? '已切换为：内置独立播放窗（防拦截、完整支持登录与 VPN）'
+        : '已切换为：弹窗内嵌播放器'
+    );
+  };
+
+  const handleSaveNetwork = async (restartAfter: boolean) => {
+    if (!invoke) return;
+    setSavingNet(true);
+    try {
+      await invoke('cmd_save_network_config', { config: netCfg });
+      if (restartAfter) {
+        onToast('网络代理配置已保存，正在重启应用生效…');
+        await invoke('cmd_restart_app');
+      } else {
+        onToast('网络代理配置已保存（下次启动生效）');
+      }
+    } catch (err) {
+      onToast(`保存网络设置失败：${String(err)}`);
+    } finally {
+      setSavingNet(false);
+    }
+  };
 
   return (
     <div
@@ -40,9 +103,9 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
       >
         <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between">
           <div>
-            <h3 className="font-editorial text-lg font-bold text-zinc-900">本地文件打开设置</h3>
+            <h3 className="font-editorial text-lg font-bold text-zinc-900">本地文件与播放网络设置</h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              配置本地电子书 / 漫画 / 文件夹的打开模式与 Windows 外部程序唤起
+              配置本地电子书 / 漫画打开方式、内置视频播放模式与桌面端 VPN 代理参数
             </p>
           </div>
           <button
@@ -55,6 +118,137 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
         </div>
 
         <div className="p-6 space-y-5 text-xs text-zinc-700">
+          {/* In-App Video Window Mode & VPN Proxy Settings */}
+          <div className="border border-indigo-200/80 rounded-xl p-4 space-y-3 bg-indigo-50/35">
+            <div className="flex items-center gap-2 font-semibold text-zinc-900">
+              <AppWindow className="w-4 h-4 text-indigo-600" />
+              <span>程序内网页视频播放方式</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleSelectPlayerMode('native_window')}
+                className={`p-3 rounded-xl border text-left transition-all ${
+                  playerMode === 'native_window'
+                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                    : 'border-zinc-200 bg-white hover:border-indigo-300'
+                }`}
+              >
+                <div className="font-semibold">内置独立播放窗（EXE 推荐）</div>
+                <div className={`text-[11px] mt-1 ${playerMode === 'native_window' ? 'text-indigo-100' : 'text-zinc-500'}`}>
+                  程序内原生顶层窗口播放，不受网站防嵌入/Cookie 限制，完整支持 VPN 与会员画质
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPlayerMode('modal_iframe')}
+                className={`p-3 rounded-xl border text-left transition-all ${
+                  playerMode === 'modal_iframe'
+                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                    : 'border-zinc-200 bg-white hover:border-indigo-300'
+                }`}
+              >
+                <div className="font-semibold">弹窗内嵌播放</div>
+                <div className={`text-[11px] mt-1 ${playerMode === 'modal_iframe' ? 'text-indigo-100' : 'text-zinc-500'}`}>
+                  在当前页面上方弹出暗色播放器框，适合直链视频与允许 iframe 嵌入的网页
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {invoke && (
+            <div className="border border-emerald-200/90 rounded-xl p-4 space-y-3 bg-emerald-50/35">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                  <Globe className="w-4 h-4 text-emerald-600" />
+                  <span>桌面端 VPN / 代理加速配置（EXE 专用）</span>
+                </div>
+              </div>
+              <p className="text-[11px] text-zinc-600 leading-relaxed">
+                若开启 VPN 后浏览器能看但 EXE 打不开，通常是因为 VPN 仅作用于浏览器扩展或未开启系统代理。可直接开启 VPN 客户端的
+                <strong>「系统代理 / TUN 模式」</strong>，或在下方指定本地代理端口后重启生效：
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '跟随系统代理 (默认)', val: '' },
+                  { label: 'Clash (7890)', val: 'http://127.0.0.1:7890' },
+                  { label: 'v2rayN HTTP (10809)', val: 'http://127.0.0.1:10809' },
+                  { label: 'SOCKS5 (10808)', val: 'socks5://127.0.0.1:10808' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setNetCfg((c) => ({ ...c, proxyServer: preset.val }))}
+                    className={`px-2 py-1 rounded-md border text-[11px] transition-colors ${
+                      netCfg.proxyServer === preset.val
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-zinc-700 border-zinc-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <label className="block space-y-1">
+                <span className="block text-[11px] text-zinc-500">
+                  自定义代理服务器地址（留空则自动跟随 Windows 系统代理）
+                </span>
+                <input
+                  type="text"
+                  value={netCfg.proxyServer}
+                  onChange={(e) => setNetCfg((c) => ({ ...c, proxyServer: e.target.value }))}
+                  placeholder="例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808"
+                  className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md font-mono-num focus:outline-none focus:border-emerald-500"
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={netCfg.disableQuic}
+                    onChange={(e) => setNetCfg((c) => ({ ...c, disableQuic: e.target.checked }))}
+                    className="rounded border-zinc-300"
+                  />
+                  <span>禁用 HTTP/3 QUIC（推荐勾选：修复部分 VPN 下 YouTube/海外番剧站一直转圈或无法连接）</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer select-none text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={netCfg.ignoreCertErrors}
+                    onChange={(e) => setNetCfg((c) => ({ ...c, ignoreCertErrors: e.target.checked }))}
+                    className="rounded border-zinc-300"
+                  />
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                    忽略 HTTPS 证书错误（仅在部分代理抓包或自签证书网络下需要）
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingNet}
+                  onClick={() => void handleSaveNetwork(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white font-medium rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <RotateCw className="w-3.5 h-3.5" /> 保存并立即重启生效
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNet}
+                  onClick={() => void handleSaveNetwork(false)}
+                  className="px-3 py-1.5 bg-white border border-zinc-200 text-zinc-700 rounded-lg hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  仅保存配置
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Open Mode */}
           <div className="space-y-2">
             <div className="font-semibold text-zinc-900">点击本地链接时的默认行为</div>

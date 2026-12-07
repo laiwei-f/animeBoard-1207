@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AppWindow,
   Copy,
   ExternalLink,
   Film,
@@ -12,7 +13,13 @@ import {
 } from 'lucide-react';
 import type { OpenerConfig } from '../types';
 import type { PlayerSession } from '../context/PlayerContext';
-import { isLocalPath, openExternalOrLocalLink, safeHref } from '../utils/links';
+import {
+  getTauriInvoke,
+  isLocalPath,
+  openExternalOrLocalLink,
+  openTauriPlayerWindow,
+  safeHref,
+} from '../utils/links';
 import { resolvePlayableMedia } from '../utils/player';
 
 interface InAppPlayerModalProps {
@@ -66,6 +73,7 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
   }, [onClose]);
 
   const media = useMemo(() => resolvePlayableMedia(customUrl), [customUrl]);
+  const inTauri = Boolean(getTauriInvoke());
 
   const handleSelectLink = (idx: number) => {
     setActiveIdx(idx);
@@ -152,6 +160,20 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
             >
               <Copy className="w-3.5 h-3.5" />
             </button>
+
+            {inTauri && (
+              <button
+                type="button"
+                onClick={() =>
+                  void openTauriPlayerWindow(customUrl, currentLink?.label || session.title, onToast)
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 border border-emerald-500 text-white rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
+                title="用程序内原生顶层窗口加载原网页，解决防嵌套空白、登录态与 VPN 站点无法播放的问题"
+              >
+                <AppWindow className="w-3.5 h-3.5" />
+                <span>内置独立窗播放</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -270,7 +292,7 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
               className="w-full h-full border-0 bg-black"
               allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
               allowFullScreen
-              referrerPolicy="no-referrer"
+              referrerPolicy="strict-origin-when-cross-origin"
             />
           )}
         </div>
@@ -279,7 +301,9 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
         {media.supportsEmbedTip && (
           <div className="px-4 py-2 bg-zinc-900/95 border-t border-zinc-800/80 flex items-center justify-between gap-3 text-[11px] text-zinc-400 flex-wrap">
             <span>
-              提示：支持直链（.mp4/.webm）、B站 BV/av 视频及允许嵌入的网页；若画面显示拒绝连接或空白，说明目标站点开启了防嵌套限制，请点右上角「浏览器打开」。
+              {inTauri
+                ? '提示：若画面空白、拒绝连接或无法播放（部分网站禁止 iframe 嵌套或需登录/VPN），请点击上方绿色「内置独立窗播放」，若仍受代理影响可在侧栏「本地阅读设置」中配置 VPN 代理端口。'
+                : '提示：支持直链（.mp4/.webm）、B站 BV/av 视频及允许嵌入的网页；若画面显示拒绝连接或空白，说明目标站点开启了防嵌套限制，请点右上角「浏览器打开」。'}
             </span>
           </div>
         )}
