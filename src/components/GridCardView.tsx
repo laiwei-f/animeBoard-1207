@@ -3,6 +3,7 @@ import { Check, Pencil, Plus, Sparkles } from 'lucide-react';
 import type { EnrichedAnime } from '../types';
 import { entryKindLabel, mediaFormatLabel } from '../utils/metrics';
 import { getSeriesSwatch } from '../utils/series';
+import { SeriesHierarchyIcon } from './SeriesHierarchyIcon';
 
 interface GridCardViewProps {
   items: EnrichedAnime[];
@@ -197,7 +198,7 @@ export const GridCardView: React.FC<GridCardViewProps> = React.memo(({
                   ·
                 </span>
                 <span
-                  className={`shrink-0 whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 shrink-0 whitespace-nowrap ${
                     item.entryKind === 'main'
                       ? 'text-indigo-700 font-medium'
                       : item.entryKind === 'spinoff'
@@ -207,7 +208,8 @@ export const GridCardView: React.FC<GridCardViewProps> = React.memo(({
                       : 'text-sky-700 font-medium'
                   }`}
                 >
-                  {entryKindLabel(item.entryKind)}
+                  <SeriesHierarchyIcon kind={item.entryKind} size="xs" />
+                  <span>{entryKindLabel(item.entryKind)}</span>
                 </span>
               </div>
 

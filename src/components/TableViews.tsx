@@ -3,15 +3,12 @@ import {
   BookMarked,
   ChevronDown,
   ChevronRight,
-  CornerDownRight,
-  Film,
   GitBranch,
   Pencil,
   Plus,
   Trash2,
-  Tv,
 } from 'lucide-react';
-import type { EnrichedAnime, OpenerConfig, SeriesSource, SortMode, ViewMode } from '../types';
+import type { EnrichedAnime, EntryKind, OpenerConfig, SeriesSource, SortMode, ViewMode } from '../types';
 import {
   buildTreeOrderedSeriesItems,
   compareItemsInGroup,
@@ -21,6 +18,7 @@ import {
 } from '../utils/metrics';
 import { getSeriesSwatch, parseSeriesLevels } from '../utils/series';
 import { ReadLinks } from './ReadLinks';
+import { SeriesHierarchyIcon } from './SeriesHierarchyIcon';
 
 interface TableViewsProps {
   viewMode: 'year' | 'series';
@@ -58,9 +56,8 @@ interface HierarchyVisual {
   kindLabel: string;
   kindTextClass: string;
   rowBgClass: string;
-  iconBoxClass: string;
   titleClass: string;
-  Icon: typeof Tv;
+  iconKind: EntryKind;
 }
 
 function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): HierarchyVisual {
@@ -79,9 +76,8 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
       kindLabel: entryKindLabel('movie'),
       kindTextClass: 'text-sky-700 font-semibold',
       rowBgClass: 'bg-sky-50/20 hover:bg-sky-50/45',
-      iconBoxClass: 'w-5 h-5 rounded-md bg-sky-100/80 border border-sky-200/80 text-sky-600',
       titleClass: 'text-[13.5px] font-semibold text-zinc-800',
-      Icon: Film,
+      iconKind: 'movie',
     };
   }
 
@@ -91,9 +87,8 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
       kindLabel: entryKindLabel(item.entryKind),
       kindTextClass: 'text-amber-700 font-semibold',
       rowBgClass: 'bg-amber-50/25 hover:bg-amber-50/50',
-      iconBoxClass: 'w-5 h-5 rounded-md bg-amber-100/85 border border-amber-200/85 text-amber-700',
       titleClass: 'text-[13px] font-medium text-zinc-700',
-      Icon: CornerDownRight,
+      iconKind: 'sub_spinoff',
     };
   }
 
@@ -103,9 +98,8 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
       kindLabel: entryKindLabel(item.entryKind),
       kindTextClass: 'text-violet-700 font-semibold',
       rowBgClass: 'bg-violet-50/20 hover:bg-violet-50/45',
-      iconBoxClass: 'w-5 h-5 rounded-md bg-violet-100/80 border border-violet-200/80 text-violet-600',
       titleClass: 'text-[13.5px] font-semibold text-zinc-800',
-      Icon: GitBranch,
+      iconKind: 'spinoff',
     };
   }
 
@@ -114,10 +108,8 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
     kindLabel: entryKindLabel('main'),
     kindTextClass: 'text-indigo-700 font-semibold',
     rowBgClass: 'bg-white hover:bg-indigo-50/25',
-    iconBoxClass:
-      'w-6 h-6 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 border border-indigo-400/30 text-white shadow-2xs',
     titleClass: 'text-[14px] font-bold text-zinc-950',
-    Icon: Tv,
+    iconKind: 'main',
   };
 }
 
@@ -271,7 +263,6 @@ export const TableViews: React.FC<TableViewsProps> = React.memo(({
     const isLocated = item.id === locatedId;
     const swatch = getSeriesSwatch(item.seriesName);
     const vis = getHierarchyVisual(item, hideSeriesTag ? indentDepth : undefined);
-    const IconComp = vis.Icon;
     const mediaLabel = item.isMediaOnly ? mediaFormatLabel(item.mediaFormat) : '动画';
     const directParent =
       item.lineageChain && item.lineageChain.length > 0
@@ -327,10 +318,8 @@ export const TableViews: React.FC<TableViewsProps> = React.memo(({
               </span>
             )}
 
-            {/* Hierarchy level icon box */}
-            <span className={`flex items-center justify-center shrink-0 mt-0.5 ${vis.iconBoxClass}`}>
-              <IconComp className={vis.level === 0 ? 'w-3.5 h-3.5' : 'w-3 h-3'} />
-            </span>
+            {/* Unified series hierarchy level icon */}
+            <SeriesHierarchyIcon kind={vis.iconKind} size="md" className="mt-0.5" />
 
             <div className="min-w-0 flex-1 space-y-1.5">
               {/* 1. 番剧名称 */}
@@ -753,7 +742,7 @@ export const TableViews: React.FC<TableViewsProps> = React.memo(({
                           <tr className="bg-indigo-50/40 border-b border-indigo-100/90">
                             <td colSpan={7} className="px-4 py-1.5 text-xs font-medium text-indigo-900/80">
                               <span className="inline-flex items-center gap-1.5">
-                                <Tv className="w-3.5 h-3.5 text-indigo-600" />
+                                <SeriesHierarchyIcon kind={it.entryKind} size="xs" />
                                 {it.partNo && it.partNo > 0
                                   ? `第 ${it.partNo} 部主线分支 · ${it.title}${it.seriesPartLabel ? ` (${it.seriesPartLabel})` : ''}`
                                   : '未指定母作的外传 / 剧场版'}

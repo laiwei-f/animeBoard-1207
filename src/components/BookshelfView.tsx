@@ -11,9 +11,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { EnrichedAnime, OpenerConfig } from '../types';
+import { PHILOSOPHICAL_QUOTES } from '../data/philosophicalQuotes';
 import { entryKindLabel, mediaFormatLabel } from '../utils/metrics';
 import { getSeriesSwatch, getSeriesTheme } from '../utils/series';
 import { ReadLinks } from './ReadLinks';
+import { SeriesHierarchyIcon } from './SeriesHierarchyIcon';
 
 interface BookshelfViewProps {
   items: EnrichedAnime[];
@@ -331,6 +333,9 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
   const [isSpinning, setIsSpinning] = useState(false);
   const [pickedId, setPickedId] = useState<string>('');
   const [unwatchedOnlyPick, setUnwatchedOnlyPick] = useState(false);
+  const [quoteIndex, setQuoteIndex] = useState<number>(() =>
+    Math.floor(Math.random() * PHILOSOPHICAL_QUOTES.length)
+  );
 
   const spinTimersRef = useRef<number[]>([]);
   const wheelLockRef = useRef(0);
@@ -442,6 +447,18 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
     [clearSpinTimers, onSelect]
   );
 
+  const pickNextQuote = useCallback(() => {
+    const total = PHILOSOPHICAL_QUOTES.length;
+    if (total <= 1) return;
+    setQuoteIndex((prev) => {
+      let next = Math.floor(Math.random() * total);
+      if (next === prev) {
+        next = (prev + 1 + Math.floor(Math.random() * (total - 1))) % total;
+      }
+      return next;
+    });
+  }, []);
+
   const handleSpinRandom = () => {
     if (items.length === 0) return;
     clearSpinTimers();
@@ -467,6 +484,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
     if (items.length === 1) {
       setPickedId(items[0].id);
       onSelect(items[0].id);
+      pickNextQuote();
       onToast(`随机选中：《${items[0].title}》`);
       return;
     }
@@ -497,6 +515,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
         setActiveIndex(idxAtStep);
         if (isFinal) {
           setIsSpinning(false);
+          pickNextQuote();
           const picked = items[idxAtStep];
           if (picked) {
             setPickedId(picked.id);
@@ -735,7 +754,10 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
             <div className="flex items-center flex-wrap gap-2 text-xs text-zinc-500">
               <span>{focusedItem.seriesName || '独立作品'}</span>
               <span>·</span>
-              <span className="text-indigo-700 font-medium">{entryKindLabel(focusedItem.entryKind)}</span>
+              <span className="inline-flex items-center gap-1 text-indigo-700 font-medium">
+                <SeriesHierarchyIcon kind={focusedItem.entryKind} size="xs" />
+                <span>{entryKindLabel(focusedItem.entryKind)}</span>
+              </span>
               <span>·</span>
               <span className="font-mono-num text-zinc-700">
                 {focusedTrack ? `${focusedTrack.watched}/${focusedTrack.total}${focusedTrack.unit || '集'}` : '0/0集'}
@@ -800,6 +822,21 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Centered Bilingual Philosophical Quote Below Curved Bookshelf & Selected Anime */}
+      {(() => {
+        const quote = PHILOSOPHICAL_QUOTES[quoteIndex] || PHILOSOPHICAL_QUOTES[0];
+        return (
+          <div className="pt-4 pb-6 px-4 text-center max-w-4xl mx-auto select-text">
+            <p className="font-editorial italic text-sm sm:text-[15px] text-zinc-700 leading-relaxed tracking-[0.01em]">
+              {quote.en}
+            </p>
+            <p className="mt-1 text-xs sm:text-[13px] text-zinc-500 leading-relaxed">
+              {quote.zh}
+            </p>
+          </div>
+        );
+      })()}
     </div>
   );
 });

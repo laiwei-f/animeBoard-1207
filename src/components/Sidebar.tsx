@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { EntryKindFilter, FilterStatus } from '../types';
 import { getTauriInvoke } from '../utils/links';
+import { SeriesHierarchyIcon } from './SeriesHierarchyIcon';
 
 interface SidebarProps {
   stats: {
@@ -362,7 +363,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : 'text-zinc-600 hover:bg-zinc-100'
                   }`}
                 >
-                  <span className="truncate">{row.label}</span>
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    {row.key !== 'media_only' && (
+                      <SeriesHierarchyIcon kind={row.key} size="xs" />
+                    )}
+                    <span className="truncate">{row.label}</span>
+                  </span>
                   <span
                     className={`font-mono-num text-[11px] ${
                       entryKindFilter === row.key ? 'text-zinc-300' : 'text-zinc-400'
