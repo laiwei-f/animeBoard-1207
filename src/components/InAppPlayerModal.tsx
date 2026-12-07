@@ -210,17 +210,29 @@ export const InAppPlayerModal: React.FC<InAppPlayerModalProps> = ({
               </button>
 
               {inTauri && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void openTauriPlayerWindow(customUrl, currentLink?.label || session.title, onToast)
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 border border-emerald-500 text-white rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
-                  title="用程序内原生顶层窗口加载原网页，解决防嵌套空白、登录态与 VPN 站点无法播放的问题"
-                >
-                  <AppWindow className="w-3.5 h-3.5" />
-                  <span>内置独立窗播放</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openTauriPlayerWindow(customUrl, currentLink?.label || session.title, onToast, false)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 border border-emerald-500 text-white rounded-lg hover:bg-emerald-500 transition-colors whitespace-nowrap"
+                    title="用程序内原生顶层窗口加载原网页，解决防嵌套空白、登录态与 VPN 站点无法播放的问题"
+                  >
+                    <AppWindow className="w-3.5 h-3.5" />
+                    <span>内置独立窗播放</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openTauriPlayerWindow(customUrl, currentLink?.label || session.title, onToast, true)
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-white/10 border border-white/15 text-zinc-200 rounded-lg hover:bg-amber-600 hover:border-amber-500 hover:text-white transition-colors whitespace-nowrap"
+                    title="无痕模式重开独立播放窗（清除旧地区 Cookie 缓存）"
+                  >
+                    <span>无痕防缓存</span>
+                  </button>
+                </>
               )}
 
               <button

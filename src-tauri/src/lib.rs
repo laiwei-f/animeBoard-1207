@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 use tauri::Manager;
 
 #[cfg(target_os = "windows")]
@@ -14,14 +16,46 @@ const DATA_FILE_NAME: &str = "anime_tracker_data.json";
 const NETWORK_CFG_NAME: &str = "network_config.json";
 const STORAGE_CFG_NAME: &str = "storage_dir.txt";
 const PORTABLE_FOLDER_NAME: &str = "AnimeTrackerData";
+#[allow(dead_code)]
 const APP_IDENTIFIER: &str = "com.animetracker.pro";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NetworkConfig {
     pub proxy_server: String,
     pub disable_quic: bool,
+    pub block_webrtc_leak: bool,
+    pub prevent_dns_leak: bool,
     pub ignore_cert_errors: bool,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            proxy_server: String::new(),
+            disable_quic: true,
+            block_webrtc_leak: true,
+            prevent_dns_leak: true,
+            ignore_cert_errors: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProxyPort {
+    pub port: u16,
+    pub label: String,
+    pub suggested_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsProxyDetection {
+    pub system_proxy_enabled: bool,
+    pub system_proxy_server: String,
+    pub auto_config_url: String,
+    pub detected_ports: Vec<DetectedProxyPort>,
 }
 
 fn sanitize_proxy_arg(raw: &str) -> Option<String> {
@@ -33,6 +67,107 @@ fn sanitize_proxy_arg(raw: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+fn extract_proxy_host(proxy: &str) -> String {
+    let first_entry = proxy.trim().split(';').next().unwrap_or(proxy).trim();
+    let without_eq = first_entry.split('=').last().unwrap_or(first_entry).trim();
+    let without_scheme = without_eq
+        .split("://")
+        .last()
+        .unwrap_or(without_eq)
+        .split('@')
+        .last()
+        .unwrap_or(without_eq)
+        .trim();
+    let host = if without_scheme.starts_with('[') {
+        without_scheme
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+            .trim()
+    } else {
+        without_scheme.split(':').next().unwrap_or("").trim()
+    };
+    if host.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+fn normalize_windows_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return sanitize_proxy_arg(trimmed);
+    }
+    if trimmed.contains('=') {
+        let mut chosen: Option<&str> = None;
+        for part in trimmed.split(';') {
+            let p = part.trim();
+            let lower = p.to_ascii_lowercase();
+            if lower.starts_with("https=") {
+                chosen = p.split_once('=').map(|(_, v)| v.trim());
+                break;
+            }
+            if chosen.is_none() && (lower.starts_with("http=") || lower.starts_with("socks=")) {
+                chosen = p.split_once('=').map(|(_, v)| v.trim());
+            }
+        }
+        let addr = chosen.unwrap_or("").trim();
+        if addr.is_empty() {
+            return None;
+        }
+        let candidate = if trimmed.to_ascii_lowercase().contains("socks=") && !trimmed.to_ascii_lowercase().contains("http=") {
+            format!("socks5://{addr}")
+        } else {
+            format!("http://{addr}")
+        };
+        return sanitize_proxy_arg(&candidate);
+    }
+    sanitize_proxy_arg(&format!("http://{trimmed}"))
+}
+
+fn read_windows_registry_proxy() -> (bool, String, String) {
+    #[cfg(target_os = "windows")]
+    {
+        let mut enabled = false;
+        let mut server = String::new();
+        let mut pac = String::new();
+        if let Ok(out) = Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 3 {
+                    let key = parts[0];
+                    let val = parts[2..].join(" ");
+                    if key.eq_ignore_ascii_case("ProxyEnable") {
+                        enabled = val == "0x1" || val == "1";
+                    } else if key.eq_ignore_ascii_case("ProxyServer") {
+                        server = val;
+                    } else if key.eq_ignore_ascii_case("AutoConfigURL") {
+                        pac = val;
+                    }
+                }
+            }
+        }
+        return (enabled, server, pac);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (false, String::new(), String::new())
+    }
 }
 
 fn read_network_config_from_path(path: &Path) -> Option<NetworkConfig> {
@@ -82,11 +217,32 @@ fn apply_startup_network_args() {
     }
 
     args.push("--autoplay-policy=no-user-gesture-required".to_string());
-    if let Some(proxy) = sanitize_proxy_arg(&cfg.proxy_server) {
-        args.push(format!("--proxy-server={proxy}"));
-    }
     if cfg.disable_quic {
         args.push("--disable-quic".to_string());
+    }
+    if cfg.block_webrtc_leak {
+        args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string());
+    }
+
+    let effective_proxy = sanitize_proxy_arg(&cfg.proxy_server).or_else(|| {
+        let (enabled, sys_server, _) = read_windows_registry_proxy();
+        if enabled {
+            normalize_windows_proxy_url(&sys_server)
+        } else {
+            None
+        }
+    });
+
+    if let Some(proxy) = effective_proxy {
+        args.push(format!("--proxy-server={proxy}"));
+        if cfg.prevent_dns_leak {
+            let host = extract_proxy_host(&proxy);
+            let mut rules = String::from("MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost");
+            if !host.eq_ignore_ascii_case("localhost") && host != "127.0.0.1" {
+                rules.push_str(&format!(" , EXCLUDE {host}"));
+            }
+            args.push(format!("\"--host-resolver-rules={rules}\""));
+        }
     }
     if cfg.ignore_cert_errors {
         args.push("--ignore-certificate-errors".to_string());
@@ -233,6 +389,8 @@ async fn cmd_save_network_config(app: tauri::AppHandle, config: NetworkConfig) -
     let sanitized = NetworkConfig {
         proxy_server: config.proxy_server.trim().to_string(),
         disable_quic: config.disable_quic,
+        block_webrtc_leak: config.block_webrtc_leak,
+        prevent_dns_leak: config.prevent_dns_leak,
         ignore_cert_errors: config.ignore_cert_errors,
     };
     if !sanitized.proxy_server.is_empty() && sanitize_proxy_arg(&sanitized.proxy_server).is_none() {
@@ -255,6 +413,41 @@ async fn cmd_save_network_config(app: tauri::AppHandle, config: NetworkConfig) -
 }
 
 #[tauri::command]
+async fn cmd_detect_windows_proxy() -> Result<WindowsProxyDetection, String> {
+    let (system_proxy_enabled, system_proxy_server, auto_config_url) =
+        read_windows_registry_proxy();
+    let mut result = WindowsProxyDetection {
+        system_proxy_enabled,
+        system_proxy_server,
+        auto_config_url,
+        detected_ports: Vec::new(),
+    };
+
+    let candidates: &[(u16, &str, &str)] = &[
+        (7890, "Clash / Mihomo 混合端口", "http://127.0.0.1:7890"),
+        (7897, "Clash Verge Rev 端口", "http://127.0.0.1:7897"),
+        (10809, "v2rayN HTTP 端口", "http://127.0.0.1:10809"),
+        (10808, "v2rayN SOCKS5 端口", "socks5://127.0.0.1:10808"),
+        (2080, "NekoRay / Sing-box 端口", "http://127.0.0.1:2080"),
+        (1080, "通用 SOCKS5 端口", "socks5://127.0.0.1:1080"),
+        (7891, "Clash SOCKS5 端口", "socks5://127.0.0.1:7891"),
+    ];
+
+    for &(port, label, suggested) in candidates {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(65)).is_ok() {
+            result.detected_ports.push(DetectedProxyPort {
+                port,
+                label: label.to_string(),
+                suggested_url: suggested.to_string(),
+            });
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
 fn cmd_restart_app(app: tauri::AppHandle) {
     app.restart();
 }
@@ -264,6 +457,7 @@ async fn cmd_open_player_window(
     app: tauri::AppHandle,
     url: String,
     title: String,
+    incognito: Option<bool>,
 ) -> Result<(), String> {
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -274,13 +468,24 @@ async fn cmd_open_player_window(
         .parse()
         .map_err(|e| format!("播放地址解析失败: {e}"))?;
 
+    let use_incognito = incognito.unwrap_or(false);
     let win_title = if title.trim().is_empty() {
-        "追番养肥看板 · 内置播放窗".to_string()
+        if use_incognito {
+            "追番养肥看板 · 无痕播放窗".to_string()
+        } else {
+            "追番养肥看板 · 内置播放窗".to_string()
+        }
+    } else if use_incognito {
+        format!("正在播放(无痕防缓存) · {}", title.trim())
     } else {
         format!("正在播放 · {}", title.trim())
     };
 
-    if let Some(existing) = app.get_webview_window("inapp-player") {
+    if use_incognito {
+        if let Some(existing) = app.get_webview_window("inapp-player") {
+            let _ = existing.close();
+        }
+    } else if let Some(existing) = app.get_webview_window("inapp-player") {
         existing
             .navigate(parsed_url)
             .map_err(|e| format!("跳转播放地址失败: {e}"))?;
@@ -291,15 +496,35 @@ async fn cmd_open_player_window(
         return Ok(());
     }
 
+    let label = if use_incognito {
+        "inapp-player-incognito"
+    } else {
+        "inapp-player"
+    };
+
+    if use_incognito {
+        if let Some(existing_inc) = app.get_webview_window(label) {
+            existing_inc
+                .navigate(parsed_url)
+                .map_err(|e| format!("跳转播放地址失败: {e}"))?;
+            let _ = existing_inc.set_title(&win_title);
+            let _ = existing_inc.unminimize();
+            let _ = existing_inc.show();
+            let _ = existing_inc.set_focus();
+            return Ok(());
+        }
+    }
+
     tauri::WebviewWindowBuilder::new(
         &app,
-        "inapp-player",
+        label,
         tauri::WebviewUrl::External(parsed_url),
     )
     .title(&win_title)
     .inner_size(1200.0, 740.0)
     .min_inner_size(640.0, 420.0)
     .center()
+    .incognito(use_incognito)
     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
     .build()
     .map_err(|e| format!("创建内置播放窗口失败: {e}"))?;
@@ -461,6 +686,7 @@ pub fn run() {
             cmd_change_storage_dir,
             cmd_get_network_config,
             cmd_save_network_config,
+            cmd_detect_windows_proxy,
             cmd_restart_app,
             cmd_open_player_window,
             cmd_open_local_target,

@@ -145,13 +145,14 @@ export function setPlayerWindowMode(mode: PlayerWindowMode): void {
 export async function openTauriPlayerWindow(
   url: string,
   title: string,
-  onToast?: (msg: string) => void
+  onToast?: (msg: string) => void,
+  incognito = false
 ): Promise<boolean> {
   const invoke = getTauriInvoke();
   const href = safeHref(url);
   if (!invoke || !href) return false;
   try {
-    await invoke('cmd_open_player_window', { url: href, title });
+    await invoke('cmd_open_player_window', { url: href, title, incognito });
     return true;
   } catch (err) {
     onToast?.(`打开内置播放窗失败：${String(err)}`);

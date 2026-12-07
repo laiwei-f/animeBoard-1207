@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { AppWindow, Download, FolderOpen, Globe, RotateCw, ShieldAlert, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AppWindow,
+  Download,
+  FolderOpen,
+  Globe,
+  RefreshCw,
+  RotateCw,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import type { OpenerConfig } from '../types';
 import {
   buildHelperInstallCmd,
@@ -15,7 +25,22 @@ import {
 interface NetworkConfig {
   proxyServer: string;
   disableQuic: boolean;
+  blockWebrtcLeak: boolean;
+  preventDnsLeak: boolean;
   ignoreCertErrors: boolean;
+}
+
+interface DetectedProxyPort {
+  port: number;
+  label: string;
+  suggestedUrl: string;
+}
+
+interface WindowsProxyDetection {
+  systemProxyEnabled: boolean;
+  systemProxyServer: string;
+  autoConfigUrl: string;
+  detectedPorts: DetectedProxyPort[];
 }
 
 interface LocalOpenSettingsModalProps {
@@ -41,10 +66,29 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
   const [playerMode, setPlayerMode] = useState<PlayerWindowMode>(() => getPlayerWindowMode());
   const [netCfg, setNetCfg] = useState<NetworkConfig>({
     proxyServer: '',
-    disableQuic: false,
+    disableQuic: true,
+    blockWebrtcLeak: true,
+    preventDnsLeak: true,
     ignoreCertErrors: false,
   });
   const [savingNet, setSavingNet] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [proxyDiag, setProxyDiag] = useState<WindowsProxyDetection | null>(null);
+
+  const runProxyDetect = useCallback(async () => {
+    if (!invoke) return;
+    setDetecting(true);
+    try {
+      const res = (await invoke('cmd_detect_windows_proxy')) as WindowsProxyDetection;
+      if (res && typeof res === 'object') {
+        setProxyDiag(res);
+      }
+    } catch {
+      // ignore detection error
+    } finally {
+      setDetecting(false);
+    }
+  }, [invoke]);
 
   useEffect(() => {
     if (!open || !invoke) return;
@@ -54,13 +98,16 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
           const r = res as Partial<NetworkConfig>;
           setNetCfg({
             proxyServer: String(r.proxyServer || ''),
-            disableQuic: Boolean(r.disableQuic),
+            disableQuic: r.disableQuic !== false,
+            blockWebrtcLeak: r.blockWebrtcLeak !== false,
+            preventDnsLeak: r.preventDnsLeak !== false,
             ignoreCertErrors: Boolean(r.ignoreCertErrors),
           });
         }
       })
       .catch(() => {});
-  }, [open, invoke]);
+    void runProxyDetect();
+  }, [open, invoke, runProxyDetect]);
 
   if (!open) return null;
 
@@ -70,7 +117,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
     onToast(
       mode === 'native_window'
         ? '已切换为：内置独立播放窗（防拦截、完整支持登录与 VPN）'
-        : '已切换为：弹窗内嵌播放器'
+        : '已切换为：弹窗内嵌播放器（毛玻璃防打扰）'
     );
   };
 
@@ -92,6 +139,21 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
     }
   };
 
+  const formatSystemProxyUrl = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^[a-z0-9]+:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.includes('=')) {
+      const httpsPart = trimmed
+        .split(';')
+        .find((p) => p.trim().toLowerCase().startsWith('https='));
+      const firstPart = httpsPart || trimmed.split(';')[0];
+      const addr = firstPart.split('=').slice(1).join('=').trim();
+      return addr ? `http://${addr}` : '';
+    }
+    return `http://${trimmed}`;
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
@@ -105,7 +167,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
           <div>
             <h3 className="font-editorial text-lg font-bold text-zinc-900">本地文件与播放网络设置</h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              配置本地电子书 / 漫画打开方式、内置视频播放模式与桌面端 VPN 代理参数
+              配置本地电子书 / 漫画打开方式、内置视频播放模式与桌面端 VPN 防漏流代理
             </p>
           </div>
           <button
@@ -118,7 +180,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
         </div>
 
         <div className="p-6 space-y-5 text-xs text-zinc-700">
-          {/* In-App Video Window Mode & VPN Proxy Settings */}
+          {/* In-App Video Window Mode */}
           <div className="border border-indigo-200/80 rounded-xl p-4 space-y-3 bg-indigo-50/35">
             <div className="flex items-center gap-2 font-semibold text-zinc-900">
               <AppWindow className="w-4 h-4 text-indigo-600" />
@@ -148,9 +210,9 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                     : 'border-zinc-200 bg-white hover:border-indigo-300'
                 }`}
               >
-                <div className="font-semibold">弹窗内嵌播放</div>
+                <div className="font-semibold">弹窗内嵌播放（毛玻璃遮罩）</div>
                 <div className={`text-[11px] mt-1 ${playerMode === 'modal_iframe' ? 'text-indigo-100' : 'text-zinc-500'}`}>
-                  在当前页面上方弹出暗色播放器框，适合直链视频与允许 iframe 嵌入的网页
+                  播放区域外全屏毛玻璃遮挡防打扰，适合直链视频与允许 iframe 嵌入的网页
                 </div>
               </button>
             </div>
@@ -161,18 +223,89 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-semibold text-zinc-900">
                   <Globe className="w-4 h-4 text-emerald-600" />
-                  <span>桌面端 VPN / 代理加速配置（EXE 专用）</span>
+                  <span>桌面端 VPN / 防地区限制代理配置</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void runProxyDetect()}
+                  disabled={detecting}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-white border border-emerald-200 rounded-md text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${detecting ? 'animate-spin' : ''}`} />
+                  <span>重新检测本机端口</span>
+                </button>
               </div>
+
               <p className="text-[11px] text-zinc-600 leading-relaxed">
-                若开启 VPN 后浏览器能看但 EXE 打不开，通常是因为 VPN 仅作用于浏览器扩展或未开启系统代理。可直接开启 VPN 客户端的
-                <strong>「系统代理 / TUN 模式」</strong>，或在下方指定本地代理端口后重启生效：
+                若挂梯子后提示<strong>「所在区域不支持」</strong>，通常是因为本地 DNS 泄露、HTTP/3 QUIC 绕过代理、WebRTC 暴露真实 IP 或未走本地代理端口。建议直接点击下方检测到的本机梯子端口并勾选防漏流选项后重启：
               </p>
+
+              {/* Live Windows Proxy Detection Results */}
+              {proxyDiag && (
+                <div className="bg-white/90 border border-emerald-200/80 rounded-lg p-2.5 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">
+                      Windows 系统代理：
+                      {proxyDiag.systemProxyEnabled && proxyDiag.systemProxyServer ? (
+                        <strong className="text-emerald-700 font-mono-num ml-1">
+                          已开启 ({proxyDiag.systemProxyServer})
+                        </strong>
+                      ) : proxyDiag.autoConfigUrl ? (
+                        <strong className="text-amber-700 font-mono-num ml-1">
+                          PAC 脚本 ({proxyDiag.autoConfigUrl})
+                        </strong>
+                      ) : (
+                        <span className="text-rose-600 ml-1">未开启系统代理（若梯子仅开在浏览器内，请下方选本地端口）</span>
+                      )}
+                    </span>
+                    {proxyDiag.systemProxyEnabled && proxyDiag.systemProxyServer && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setNetCfg((c) => ({
+                            ...c,
+                            proxyServer: formatSystemProxyUrl(proxyDiag.systemProxyServer),
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 shrink-0"
+                      >
+                        一键锁定此代理
+                      </button>
+                    )}
+                  </div>
+
+                  {proxyDiag.detectedPorts.length > 0 ? (
+                    <div className="flex items-center flex-wrap gap-1.5 pt-1 border-t border-zinc-100">
+                      <span className="text-zinc-500">检测到活跃代理端口：</span>
+                      {proxyDiag.detectedPorts.map((dp) => (
+                        <button
+                          key={dp.port}
+                          type="button"
+                          onClick={() => setNetCfg((c) => ({ ...c, proxyServer: dp.suggestedUrl }))}
+                          className={`px-2 py-0.5 rounded border font-mono-num transition-colors ${
+                            netCfg.proxyServer === dp.suggestedUrl
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                          }`}
+                          title={`点击填入 ${dp.suggestedUrl}`}
+                        >
+                          {dp.port} · {dp.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-zinc-400 pt-1 border-t border-zinc-100">
+                      未探测到常见本地监听端口（若使用全局 TUN 虚拟网卡 VPN，留空代理地址并保持下方三项防漏流勾选即可）
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { label: '跟随系统代理 (默认)', val: '' },
                   { label: 'Clash (7890)', val: 'http://127.0.0.1:7890' },
+                  { label: 'Clash Verge (7897)', val: 'http://127.0.0.1:7897' },
                   { label: 'v2rayN HTTP (10809)', val: 'http://127.0.0.1:10809' },
                   { label: 'SOCKS5 (10808)', val: 'socks5://127.0.0.1:10808' },
                 ].map((preset) => (
@@ -193,7 +326,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
 
               <label className="block space-y-1">
                 <span className="block text-[11px] text-zinc-500">
-                  自定义代理服务器地址（留空则自动跟随 Windows 系统代理）
+                  代理服务器地址（填写后将强制所有请求与域名解析走该代理）
                 </span>
                 <input
                   type="text"
@@ -212,7 +345,28 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                     onChange={(e) => setNetCfg((c) => ({ ...c, disableQuic: e.target.checked }))}
                     className="rounded border-zinc-300"
                   />
-                  <span>禁用 HTTP/3 QUIC（推荐勾选：修复部分 VPN 下 YouTube/海外番剧站一直转圈或无法连接）</span>
+                  <span>禁用 HTTP/3 QUIC（默认开启：防止 UDP 流量绕过代理导致判为非目标地区）</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={netCfg.blockWebrtcLeak}
+                    onChange={(e) => setNetCfg((c) => ({ ...c, blockWebrtcLeak: e.target.checked }))}
+                    className="rounded border-zinc-300"
+                  />
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    屏蔽 WebRTC 本地 IP 探测（防止视频站透过代理探测真实地区 IP）
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={netCfg.preventDnsLeak}
+                    onChange={(e) => setNetCfg((c) => ({ ...c, preventDnsLeak: e.target.checked }))}
+                    className="rounded border-zinc-300"
+                  />
+                  <span>远程 DNS 解析（填入代理地址时屏蔽本地 DNS 与 IPv6 污染直连）</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer select-none text-zinc-600">
                   <input
@@ -223,7 +377,7 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                   />
                   <span className="inline-flex items-center gap-1">
                     <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
-                    忽略 HTTPS 证书错误（仅在部分代理抓包或自签证书网络下需要）
+                    忽略 HTTPS 证书错误（仅在部分抓包或自签证书网络下需要）
                   </span>
                 </label>
               </div>
