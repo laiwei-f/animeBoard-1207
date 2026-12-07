@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { EnrichedAnime, OpenerConfig } from '../types';
 import { entryKindLabel, mediaFormatLabel } from '../utils/metrics';
-import { getSeriesSwatch } from '../utils/series';
+import { getSeriesSwatch, getSeriesTheme } from '../utils/series';
 import { ReadLinks } from './ReadLinks';
 
 interface BookshelfViewProps {
@@ -30,20 +30,59 @@ interface BookshelfViewProps {
 }
 
 const ARC_SLOT_CLASSES: Record<number, string> = {
-  [-5]: '[transform:translate3d(-552px,126px,-235px)_rotateY(48deg)_scale(0.60)] opacity-30 z-[5]',
-  [-4]: '[transform:translate3d(-476px,90px,-175px)_rotateY(39deg)_scale(0.68)] opacity-50 z-10',
-  [-3]: '[transform:translate3d(-382px,56px,-118px)_rotateY(30deg)_scale(0.77)] opacity-75 z-[15]',
-  [-2]: '[transform:translate3d(-270px,28px,-66px)_rotateY(20deg)_scale(0.86)] opacity-90 z-20',
-  [-1]: '[transform:translate3d(-144px,10px,-22px)_rotateY(10deg)_scale(0.95)] opacity-95 z-[25]',
-  [0]: '[transform:translate3d(0px,-4px,28px)_rotateY(0deg)_scale(1.08)] opacity-100 z-30',
-  [1]: '[transform:translate3d(144px,10px,-22px)_rotateY(-10deg)_scale(0.95)] opacity-95 z-[25]',
-  [2]: '[transform:translate3d(270px,28px,-66px)_rotateY(-20deg)_scale(0.86)] opacity-90 z-20',
-  [3]: '[transform:translate3d(382px,56px,-118px)_rotateY(-30deg)_scale(0.77)] opacity-75 z-[15]',
-  [4]: '[transform:translate3d(476px,90px,-175px)_rotateY(-39deg)_scale(0.68)] opacity-50 z-10',
-  [5]: '[transform:translate3d(552px,126px,-235px)_rotateY(-48deg)_scale(0.60)] opacity-30 z-[5]',
+  [-7]: '[transform:translate3d(-464px,82px,-202px)_rotateY(53deg)_scale(0.66)] opacity-35 z-[3]',
+  [-6]: '[transform:translate3d(-418px,65px,-160px)_rotateY(47deg)_scale(0.72)] opacity-55 z-[6]',
+  [-5]: '[transform:translate3d(-364px,49px,-120px)_rotateY(40deg)_scale(0.78)] opacity-70 z-10',
+  [-4]: '[transform:translate3d(-302px,34px,-82px)_rotateY(32deg)_scale(0.84)] opacity-85 z-[14]',
+  [-3]: '[transform:translate3d(-234px,20px,-46px)_rotateY(24deg)_scale(0.89)] opacity-90 z-[18]',
+  [-2]: '[transform:translate3d(-162px,8px,-14px)_rotateY(16deg)_scale(0.94)] opacity-95 z-[22]',
+  [-1]: '[transform:translate3d(-84px,-2px,14px)_rotateY(8deg)_scale(0.99)] opacity-98 z-[26]',
+  [0]: '[transform:translate3d(0px,-10px,42px)_rotateY(0deg)_scale(1.08)] opacity-100 z-30',
+  [1]: '[transform:translate3d(84px,-2px,14px)_rotateY(-8deg)_scale(0.99)] opacity-98 z-[26]',
+  [2]: '[transform:translate3d(162px,8px,-14px)_rotateY(-16deg)_scale(0.94)] opacity-95 z-[22]',
+  [3]: '[transform:translate3d(234px,20px,-46px)_rotateY(-24deg)_scale(0.89)] opacity-90 z-[18]',
+  [4]: '[transform:translate3d(302px,34px,-82px)_rotateY(-32deg)_scale(0.84)] opacity-85 z-[14]',
+  [5]: '[transform:translate3d(364px,49px,-120px)_rotateY(-40deg)_scale(0.78)] opacity-70 z-10',
+  [6]: '[transform:translate3d(418px,65px,-160px)_rotateY(-47deg)_scale(0.72)] opacity-55 z-[6]',
+  [7]: '[transform:translate3d(464px,82px,-202px)_rotateY(-53deg)_scale(0.66)] opacity-35 z-[3]',
 };
 
-const MAX_ARC_RADIUS = 5;
+const MAX_ARC_RADIUS = 7;
+
+function charVerticalWeight(ch: string): number {
+  return /[\u0000-\u00ff]/.test(ch) ? 0.58 : 1;
+}
+
+function splitSpineTitle(rawTitle: string): { mainCol: string; restCol: string } {
+  const chars = Array.from(rawTitle.trim());
+  const weights = chars.map(charVerticalWeight);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+  if (totalWeight <= 10.5) {
+    return { mainCol: chars.join(''), restCol: '' };
+  }
+
+  let acc = 0;
+  let maxSplitIdx = 0;
+  let naturalBreakIdx = -1;
+
+  for (let i = 0; i < chars.length; i++) {
+    acc += weights[i];
+    if (acc <= 9.6) {
+      maxSplitIdx = i + 1;
+      if (acc >= 6.2 && /[\s·・:：/／\-—（(【]/.test(chars[i])) {
+        naturalBreakIdx = /[\s]/.test(chars[i]) ? i + 1 : i;
+      }
+    } else {
+      break;
+    }
+  }
+
+  const splitAt = naturalBreakIdx >= 5 ? naturalBreakIdx : Math.max(1, maxSplitIdx);
+  const mainCol = chars.slice(0, splitAt).join('').trim();
+  const restCol = chars.slice(splitAt).join('').trim();
+  return { mainCol: mainCol || chars.join(''), restCol };
+}
 
 function getBookStatusStyle(item: EnrichedAnime): {
   label: string;
@@ -136,134 +175,137 @@ const BookArcCard = React.memo<BookArcCardProps>(
   ({ item, index, offset, isPicked, isLocated, onPickCard }) => {
     const slotClass = ARC_SLOT_CLASSES[offset] || ARC_SLOT_CLASSES[0];
     const isCenter = offset === 0;
-    const swatch = getSeriesSwatch(item.seriesName);
+    const isRightHalf = offset > 0;
+    const theme = getSeriesTheme(item.seriesName || item.title);
     const st = getBookStatusStyle(item);
     const tr = item.progressTracks[0];
     const pct = tr && tr.total > 0 ? Math.min(100, Math.round((tr.watched / tr.total) * 100)) : 0;
-    const caseTopClass = item.isMediaOnly
-      ? 'from-zinc-700 to-zinc-800 border-zinc-900/20'
-      : 'from-[#1d4d82] to-[#153a63] border-[#0f2947]/30';
+    const { mainCol, restCol } = useMemo(() => splitSpineTitle(item.title), [item.title]);
 
     return (
       <button
         type="button"
         onClick={() => onPickCard(index, item.id)}
-        className={`group absolute inset-0 w-full h-full rounded-r-[12px] rounded-l-[5px] bg-[#fcfcfa] border border-r-[3px] border-r-slate-300/80 text-left transition-[transform,opacity] duration-300 ease-out will-change-transform flex flex-col overflow-hidden cursor-pointer ${slotClass} ${
-          isCenter
-            ? isPicked
-              ? 'border-rose-500 ring-2 ring-rose-400/45 shadow-[0_22px_48px_-14px_rgba(244,63,94,0.28)]'
-              : isLocated
-              ? 'border-indigo-600 ring-2 ring-indigo-500/40 shadow-[0_22px_48px_-14px_rgba(79,70,229,0.25)]'
-              : 'border-slate-800/75 shadow-[0_22px_46px_-14px_rgba(15,23,42,0.26)]'
-            : 'border-slate-200/90 shadow-md hover:border-slate-400'
-        }`}
+        title={`${item.title}${item.seriesName ? ` · ${item.seriesName}` : ''}`}
+        className={`group absolute inset-0 w-full h-full [transform-style:preserve-3d] text-left transition-[transform,opacity] duration-300 ease-out will-change-transform cursor-pointer ${slotClass}`}
       >
-        {/* Restrained Blu-ray Keep-Case Top Lip */}
+        {/* Shelf Ground Contact Shadow */}
         <div
-          className={`relative h-[22px] shrink-0 px-2.5 bg-gradient-to-b ${caseTopClass} border-b shadow-[inset_0_1px_0_rgba(255,255,255,0.26)] flex items-center justify-between text-[9.5px] tracking-wider text-white/90`}
-        >
-          <span className="font-mono-num font-semibold flex items-center gap-1.5">
-            <span
-              className="inline-block w-2 h-2 rounded-[2px] ring-1 ring-white/30"
-              style={{ backgroundColor: swatch }}
-            />
-            <span>{item.isMediaOnly ? 'BOOK EDITION' : 'BD EDITION'}</span>
-          </span>
-          {item.groupYear !== '未指定年份' && (
-            <span className="font-mono-num text-white/75">{item.groupYear}</span>
-          )}
-        </div>
+          aria-hidden="true"
+          className={`pointer-events-none absolute -bottom-3.5 -inset-x-2 h-3.5 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(15,23,42,0.24)_0%,transparent_72%)] transition-opacity ${
+            isCenter ? 'opacity-100' : 'opacity-65'
+          }`}
+        />
 
-        {/* Lower Keep-Case Body: Hollow Cutout Spine + Clean Cover Sleeve */}
-        <div className="relative flex-1 min-h-0 flex">
-          {/* Spine with Title-Overlaid Hollow Cutout */}
+        {/* Faux-3D Top Page-Edge Block (tucked neatly inside rounded shoulders) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -top-[6px] left-[6px] right-[6px] h-[6px] rounded-t-[4px] bg-gradient-to-b from-[#e4ded3] to-[#f7f4ec] border-t border-zinc-300/80 ${
+            isRightHalf
+              ? 'origin-bottom-right skew-x-[38deg] border-r'
+              : 'origin-bottom-left -skew-x-[38deg] border-l'
+          }`}
+        />
+
+        {/* Faux-3D Side Cover Board Peek (harmonized series hue) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-[6px] bottom-[6px] w-[7px] rounded-[4px] border-t border-b border-black/10 brightness-[0.86] ${
+            isRightHalf
+              ? '-left-[6px] origin-top-right skew-y-[38deg] border-l'
+              : '-right-[6px] origin-top-left -skew-y-[38deg] border-r'
+          }`}
+          style={{ backgroundColor: theme.accent }}
+        />
+
+        {/* Upright Rounded Cylindrical Book Spine */}
+        <div
+          className={`relative w-full h-full rounded-[11px] border flex flex-col overflow-hidden transition-shadow ${
+            isCenter
+              ? isPicked
+                ? 'border-rose-500 ring-2 ring-rose-400/35 shadow-[0_20px_40px_-12px_rgba(244,63,94,0.34)]'
+                : isLocated
+                ? 'border-indigo-600 ring-2 ring-indigo-500/30 shadow-[0_20px_40px_-12px_rgba(79,70,229,0.28)]'
+                : 'border-zinc-800/75 shadow-[0_20px_38px_-12px_rgba(15,23,42,0.28)]'
+              : 'shadow-md group-hover:brightness-[0.99]'
+          }`}
+          style={{
+            background: theme.sectionBg,
+            borderColor: isCenter ? undefined : theme.cardBorder,
+          }}
+        >
+          {/* Soft Cylindrical Spine Highlight & Edge Shading */}
           <div
-            className="relative w-8 shrink-0 h-full border-r border-black/10 flex items-center justify-center overflow-hidden"
-            style={{ backgroundColor: swatch }}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 bg-[linear-gradient(90deg,rgba(15,23,42,0.06)_0%,rgba(255,255,255,0.58)_28%,rgba(255,255,255,0.12)_68%,rgba(15,23,42,0.08)_100%)]"
+          />
+
+          {/* Top Series-Colored Crown Band */}
+          <div
+            className="relative h-8 shrink-0 px-1 flex items-center justify-center border-b border-white/40 text-white"
+            style={{ backgroundColor: theme.accent }}
           >
-            {/* Subtle plastic spine sheen */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(255,255,255,0.24)_0%,rgba(255,255,255,0.02)_42%,rgba(0,0,0,0.16)_100%)]"
-            />
-            {/* Hollowed-out vertical window cut through the spine to the inner paper */}
-            <div className="relative z-10 w-[20px] h-[calc(100%-14px)] rounded-[4px] bg-[#f8f8f5]/94 shadow-[inset_0_1px_3px_rgba(15,23,42,0.22)] ring-1 ring-white/55 flex items-center justify-center py-2 overflow-hidden">
-              <span
-                className="[writing-mode:vertical-rl] text-[10px] font-bold tracking-[0.06em] text-zinc-900 leading-none max-h-full min-h-0 overflow-hidden text-ellipsis whitespace-nowrap select-none"
-                title={item.title}
-              >
-                {item.title}
-              </span>
-            </div>
+            <span className="relative z-20 font-mono-num tabular-nums text-[9px] font-semibold tracking-wider leading-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]">
+              {item.groupYear !== '未指定年份' ? item.groupYear : entryKindLabel(item.entryKind).slice(0, 2)}
+            </span>
           </div>
 
-          {/* Front Cover Sleeve (clean, airy, lively yet restrained) */}
-          <div className="relative flex-1 min-w-0 px-3.5 py-3 flex flex-col justify-between bg-[#fcfcfa] shadow-[inset_7px_0_10px_-8px_rgba(15,23,42,0.22)] overflow-hidden">
-            {/* Subtle geometric Blu-ray disc curve motif in background */}
+          {/* Central Vertical Spine Title Area (Main Right Col + Left Small Overflow Col) */}
+          <div className="relative flex-1 min-h-0 px-1.5 py-3 flex flex-col items-center justify-between">
             <div
-              aria-hidden="true"
-              className="pointer-events-none -right-12 -bottom-12 absolute w-36 h-36 rounded-full border-[10px] opacity-[0.08]"
-              style={{ borderColor: swatch }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none -right-5 -bottom-5 absolute w-16 h-16 rounded-full border border-zinc-900/[0.06]"
+              className="w-5 h-px shrink-0 opacity-45"
+              style={{ backgroundColor: theme.accent }}
             />
 
-            {/* Top Unboxed Metadata + Editorial Title */}
-            <div className="relative space-y-2">
-              <div className="flex items-center justify-between gap-1.5 text-[10px] text-zinc-500">
-                <span className="truncate font-medium">
-                  {item.seriesName || '独立作品'}
-                </span>
-                <span className="shrink-0 text-indigo-600/90 font-medium">
-                  {entryKindLabel(item.entryKind)}
-                </span>
+            {(item.isUpdatingToday || isPicked) && (
+              <div className="relative z-20 flex items-center justify-center gap-0.5 shrink-0 my-0.5">
+                {isPicked && <Sparkles className="w-2.5 h-2.5 text-rose-500" />}
+                {item.isUpdatingToday && <Flame className="w-2.5 h-2.5 text-amber-500" />}
               </div>
+            )}
 
-              <h3 className="font-editorial font-bold text-[15px] sm:text-[16px] text-zinc-950 leading-snug line-clamp-3">
-                {item.title}
+            <div className="relative z-20 flex-1 min-h-0 w-full flex items-center justify-center gap-[3px] py-1 overflow-hidden">
+              {restCol && (
+                <span className="[writing-mode:vertical-rl] text-[9.5px] sm:text-[10px] font-medium text-zinc-600/90 tracking-[0.04em] leading-tight max-h-full overflow-hidden select-none">
+                  {restCol}
+                </span>
+              )}
+              <h3
+                className={`[writing-mode:vertical-rl] font-editorial font-bold tracking-[0.09em] leading-none max-h-full min-h-0 overflow-hidden whitespace-nowrap select-none ${
+                  restCol
+                    ? 'text-[12.5px] sm:text-[13px] text-zinc-900'
+                    : 'text-[13.5px] sm:text-[14px] text-zinc-900'
+                }`}
+              >
+                {mainCol}
               </h3>
-
-              <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[10.5px]">
-                <span className="font-semibold text-zinc-700">{st.label}</span>
-                {item.isUpdatingToday && (
-                  <>
-                    <span className="text-zinc-300" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-0.5 text-rose-600 font-semibold">
-                      <Flame className="w-3 h-3" /> 今日更
-                    </span>
-                  </>
-                )}
-                {isPicked && (
-                  <>
-                    <span className="text-zinc-300" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-0.5 text-indigo-600 font-semibold">
-                      <Sparkles className="w-3 h-3" /> 随机翻牌
-                    </span>
-                  </>
-                )}
-              </div>
             </div>
 
-            {/* Bottom Sleeve Progress & Stock */}
-            <div className="relative pt-2.5 border-t border-zinc-200/70 space-y-1.5">
-              <div className="flex items-center justify-between text-[10.5px] font-mono-num tabular-nums">
-                <span className="font-semibold text-zinc-800">
-                  {tr ? `${tr.watched}/${tr.total}${tr.unit || '集'}` : '0/0集'}
-                </span>
-                {!item.isMediaOnly && item.stockEp > 0 ? (
-                  <span className="text-emerald-700 font-semibold">囤 {item.stockEp}</span>
-                ) : (
-                  <span className="text-zinc-400">{pct}%</span>
-                )}
-              </div>
-              <div className="w-full h-1.5 bg-zinc-200/75 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${st.barColor}`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
+            <div
+              className="w-5 h-px shrink-0 opacity-45"
+              style={{ backgroundColor: theme.accent }}
+            />
+          </div>
+
+          {/* Bottom Frosted Harmonized Obi & Progress */}
+          <div
+            className="relative shrink-0 px-1.5 pt-2 pb-2 border-t bg-white/75 flex flex-col items-center gap-0.5"
+            style={{ borderColor: theme.cardBorder }}
+          >
+            <span
+              className="relative z-20 text-[9px] font-semibold leading-none truncate max-w-full"
+              style={{ color: theme.badgeText }}
+            >
+              {st.label}
+            </span>
+            <span className="relative z-20 text-[9px] font-mono-num tabular-nums text-zinc-500 leading-none">
+              {tr ? `${tr.watched}/${tr.total}` : '0/0'}
+            </span>
+            <div className="w-full h-[3px] mt-1 bg-zinc-200/80 rounded-full overflow-hidden">
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${pct}%`, backgroundColor: theme.barBg }}
+              />
             </div>
           </div>
         </div>
@@ -612,9 +654,9 @@ export const BookshelfView: React.FC<BookshelfViewProps> = React.memo(({
           </>
         )}
 
-        {/* 3D Perspective Stage */}
-        <div className="relative flex-1 flex items-center justify-center [perspective:1250px] pt-6 pb-10">
-          <div className="relative w-[184px] sm:w-[206px] h-[270px] sm:h-[292px] [transform-style:preserve-3d]">
+        {/* 3D Perspective Stage (Spine-Facing Arc) */}
+        <div className="relative flex-1 flex items-center justify-center [perspective:1350px] pt-8 pb-10">
+          <div className="relative w-[62px] sm:w-[68px] h-[284px] sm:h-[302px] [transform-style:preserve-3d]">
             {arcSlots.map(({ item, index, offset }) => (
               <BookArcCard
                 key={item.id}
