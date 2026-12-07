@@ -7,6 +7,7 @@ import {
   ChevronDown,
   FolderTree,
   LayoutGrid,
+  Library,
   Menu,
   Mic,
   MoveHorizontal,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimeFormModal, type AnimeFormInitialPreset } from './components/AnimeFormModal';
+import { BookshelfView } from './components/BookshelfView';
 import { CalendarModal } from './components/CalendarModal';
 import { GridCardView } from './components/GridCardView';
 import { InspectorPanel, type InspectorTab } from './components/InspectorPanel';
@@ -604,7 +606,7 @@ export default function App() {
       return true;
     });
 
-    if (viewMode === 'grid') {
+    if (viewMode === 'grid' || viewMode === 'bookshelf') {
       return sortItemsForGrid(list, sortBy);
     }
 
@@ -1213,6 +1215,7 @@ export default function App() {
                 {(
                   [
                     { id: 'grid', label: '卡片网格', icon: LayoutGrid, color: 'text-indigo-600' },
+                    { id: 'bookshelf', label: '弧形书架', icon: Library, color: 'text-rose-600' },
                     { id: 'year', label: '年份分区', icon: AlignJustify, color: 'text-amber-600' },
                     { id: 'series', label: '系列聚合树', icon: FolderTree, color: 'text-emerald-600' },
                   ] as const
@@ -1711,6 +1714,24 @@ export default function App() {
               cardScale={cardScale}
               cardWidth={cardWidth}
               cardHeight={cardHeight}
+            />
+          ) : viewMode === 'bookshelf' ? (
+            <BookshelfView
+              items={displayedItems}
+              selectedId={selectedItem?.id || ''}
+              locatedId={locatedAnimeId}
+              onSelect={(id) => setSelectedId(id)}
+              onOpenDetail={(id) => {
+                setSelectedId(id);
+                setRightInspectorOpen(true);
+                setMobileInspectorOpen(true);
+              }}
+              onEdit={(item) => setFormPreset({ mode: 'edit', item })}
+              onPlusMain={handlePlusMain}
+              onPlusLit={handlePlusLit}
+              localOpenMode={localOpenMode}
+              openerCfg={openerCfg}
+              onToast={showToast}
             />
           ) : (
             <TableViews

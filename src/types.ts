@@ -309,7 +309,7 @@ export interface TrackerStore {
   savedAt?: number;
 }
 
-export type ViewMode = 'grid' | 'year' | 'series';
+export type ViewMode = 'grid' | 'year' | 'series' | 'bookshelf';
 export type SortMode = 'updatedDesc' | 'storyOrderAsc' | 'endDateAsc' | 'stockDesc';
 export type FilterStatus = 'all' | '养肥中' | '追更中' | '可开宰' | '已看完' | '搁置' | 'today' | 'spinoff' | 'sub_spinoff' | 'movie' | 'media_only';
 export type EntryKindFilter = 'all' | 'main' | 'all_spinoff' | 'spinoff' | 'sub_spinoff' | 'movie' | 'media_only';

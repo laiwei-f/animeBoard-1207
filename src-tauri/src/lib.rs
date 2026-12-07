@@ -149,7 +149,7 @@ fn resolve_storage_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn cmd_load_data(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn cmd_load_data(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let dir = resolve_storage_dir(&app)?;
     let data_file = dir.join(DATA_FILE_NAME);
     if !data_file.exists() {
@@ -160,7 +160,7 @@ fn cmd_load_data(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn cmd_save_data(app: tauri::AppHandle, json: String) -> Result<(), String> {
+async fn cmd_save_data(app: tauri::AppHandle, json: String) -> Result<(), String> {
     let dir = resolve_storage_dir(&app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
     let data_file = dir.join(DATA_FILE_NAME);
@@ -174,7 +174,7 @@ fn cmd_save_data(app: tauri::AppHandle, json: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_wipe_all_disk_data(app: tauri::AppHandle) -> Result<(), String> {
+async fn cmd_wipe_all_disk_data(app: tauri::AppHandle) -> Result<(), String> {
     let dir = resolve_storage_dir(&app)?;
     let data_file = dir.join(DATA_FILE_NAME);
     if data_file.exists() {
@@ -184,20 +184,20 @@ fn cmd_wipe_all_disk_data(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_get_storage_dir(app: tauri::AppHandle) -> Result<String, String> {
+async fn cmd_get_storage_dir(app: tauri::AppHandle) -> Result<String, String> {
     let dir = resolve_storage_dir(&app)?;
     Ok(dir.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn cmd_open_storage_dir(app: tauri::AppHandle) -> Result<(), String> {
+async fn cmd_open_storage_dir(app: tauri::AppHandle) -> Result<(), String> {
     let dir = resolve_storage_dir(&app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建存储目录: {e}"))?;
     open_path_with_os(&dir)
 }
 
 #[tauri::command]
-fn cmd_change_storage_dir(app: tauri::AppHandle, new_dir: String) -> Result<String, String> {
+async fn cmd_change_storage_dir(app: tauri::AppHandle, new_dir: String) -> Result<String, String> {
     let trimmed = new_dir.trim();
     if trimmed.is_empty() {
         return Err("目录路径不能为空".to_string());
@@ -219,7 +219,7 @@ fn cmd_change_storage_dir(app: tauri::AppHandle, new_dir: String) -> Result<Stri
 }
 
 #[tauri::command]
-fn cmd_get_network_config(app: tauri::AppHandle) -> Result<NetworkConfig, String> {
+async fn cmd_get_network_config(app: tauri::AppHandle) -> Result<NetworkConfig, String> {
     let dir = resolve_storage_dir(&app)?;
     let cfg_path = dir.join(NETWORK_CFG_NAME);
     if let Some(cfg) = read_network_config_from_path(&cfg_path) {
@@ -229,7 +229,7 @@ fn cmd_get_network_config(app: tauri::AppHandle) -> Result<NetworkConfig, String
 }
 
 #[tauri::command]
-fn cmd_save_network_config(app: tauri::AppHandle, config: NetworkConfig) -> Result<(), String> {
+async fn cmd_save_network_config(app: tauri::AppHandle, config: NetworkConfig) -> Result<(), String> {
     let sanitized = NetworkConfig {
         proxy_server: config.proxy_server.trim().to_string(),
         disable_quic: config.disable_quic,
@@ -260,7 +260,7 @@ fn cmd_restart_app(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn cmd_open_player_window(
+async fn cmd_open_player_window(
     app: tauri::AppHandle,
     url: String,
     title: String,
@@ -281,7 +281,9 @@ fn cmd_open_player_window(
     };
 
     if let Some(existing) = app.get_webview_window("inapp-player") {
-        let _ = existing.navigate(parsed_url);
+        existing
+            .navigate(parsed_url)
+            .map_err(|e| format!("跳转播放地址失败: {e}"))?;
         let _ = existing.set_title(&win_title);
         let _ = existing.unminimize();
         let _ = existing.show();
@@ -334,7 +336,7 @@ fn open_path_with_os(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cmd_open_local_target(path: String, action: String, exe: String) -> Result<(), String> {
+async fn cmd_open_local_target(path: String, action: String, exe: String) -> Result<(), String> {
     let trimmed_path = path.trim();
     if trimmed_path.is_empty() {
         return Err("路径不能为空".to_string());
@@ -410,7 +412,7 @@ fn cmd_open_local_target(path: String, action: String, exe: String) -> Result<()
 }
 
 #[tauri::command]
-fn cmd_open_external_url(url: String) -> Result<(), String> {
+async fn cmd_open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {

@@ -23,7 +23,7 @@ import { getSeriesSwatch, parseSeriesLevels } from '../utils/series';
 import { ReadLinks } from './ReadLinks';
 
 interface TableViewsProps {
-  viewMode: Exclude<ViewMode, 'grid'>;
+  viewMode: 'year' | 'series';
   items: EnrichedAnime[];
   seriesSources: SeriesSource[];
   sortBy: SortMode;
