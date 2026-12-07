@@ -19,6 +19,168 @@ const PORTABLE_FOLDER_NAME: &str = "AnimeTrackerData";
 #[allow(dead_code)]
 const APP_IDENTIFIER: &str = "com.animetracker.pro";
 
+fn contained_fullscreen_script(only_subframes: bool) -> String {
+    let template = r#"
+(function() {
+  if (window.__atpContainedFsInstalled) return;
+  window.__atpContainedFsInstalled = true;
+  var ONLY_SUBFRAMES = __ONLY_SUBFRAMES__;
+  if (ONLY_SUBFRAMES && window === window.top) return;
+
+  var fsEl = null;
+
+  function ensureStyle() {
+    if (document.getElementById('__atp_vp_fs_style')) return;
+    var st = document.createElement('style');
+    st.id = '__atp_vp_fs_style';
+    st.textContent =
+      '[data-atp-vp-fs="1"]{position:fixed!important;inset:0!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:100vw!important;min-height:100vh!important;margin:0!important;transform:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;}' +
+      '[data-atp-vp-fs-ancestor="1"]{transform:none!important;filter:none!important;perspective:none!important;clip-path:none!important;contain:none!important;overflow:visible!important;z-index:2147483646!important;}' +
+      'html[data-atp-vp-fs-lock="1"],body[data-atp-vp-fs-lock="1"]{overflow:hidden!important;}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function clearAttrs() {
+    var cur = document.querySelectorAll('[data-atp-vp-fs="1"]');
+    for (var i = 0; i < cur.length; i++) cur[i].removeAttribute('data-atp-vp-fs');
+    var anc = document.querySelectorAll('[data-atp-vp-fs-ancestor="1"]');
+    for (var j = 0; j < anc.length; j++) anc[j].removeAttribute('data-atp-vp-fs-ancestor');
+    if (document.documentElement) document.documentElement.removeAttribute('data-atp-vp-fs-lock');
+    if (document.body) document.body.removeAttribute('data-atp-vp-fs-lock');
+  }
+
+  function emitFsChange(target) {
+    try {
+      var ev1 = new Event('fullscreenchange', { bubbles: true });
+      var ev2 = new Event('webkitfullscreenchange', { bubbles: true });
+      document.dispatchEvent(ev1);
+      document.dispatchEvent(ev2);
+      if (target && target !== document) {
+        target.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+        target.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
+      }
+    } catch (_) {}
+  }
+
+  function enterContained(el, fromChild) {
+    if (!el || !(el instanceof Element)) el = document.documentElement;
+    ensureStyle();
+    clearAttrs();
+    fsEl = el;
+    el.setAttribute('data-atp-vp-fs', '1');
+    var p = el.parentElement;
+    while (p && p !== document.documentElement) {
+      p.setAttribute('data-atp-vp-fs-ancestor', '1');
+      p = p.parentElement;
+    }
+    if (document.documentElement) document.documentElement.setAttribute('data-atp-vp-fs-lock', '1');
+    if (document.body) document.body.setAttribute('data-atp-vp-fs-lock', '1');
+
+    if (!ONLY_SUBFRAMES && !fromChild && window !== window.top && window.parent) {
+      try {
+        window.parent.postMessage({ __atpVpFs: 'enter' }, '*');
+      } catch (_) {}
+    } else if (!ONLY_SUBFRAMES && window !== window.top && window.parent) {
+      try {
+        window.parent.postMessage({ __atpVpFs: 'enter' }, '*');
+      } catch (_) {}
+    }
+    emitFsChange(el);
+    return Promise.resolve();
+  }
+
+  function exitContained(fromChild) {
+    var prev = fsEl;
+    fsEl = null;
+    clearAttrs();
+    if (!ONLY_SUBFRAMES && window !== window.top && window.parent) {
+      try {
+        window.parent.postMessage({ __atpVpFs: 'exit' }, '*');
+      } catch (_) {}
+    }
+    if (!fromChild && prev && prev.tagName === 'IFRAME' && prev.contentWindow) {
+      try {
+        prev.contentWindow.postMessage({ __atpVpFs: 'exitFromParent' }, '*');
+      } catch (_) {}
+    }
+    emitFsChange(prev || document);
+    return Promise.resolve();
+  }
+
+  function getActiveFs() {
+    return fsEl && fsEl.isConnected ? fsEl : null;
+  }
+
+  try {
+    ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'].forEach(function(fn) {
+      Element.prototype[fn] = function() {
+        return enterContained(this, false);
+      };
+    });
+    if (typeof HTMLVideoElement !== 'undefined') {
+      HTMLVideoElement.prototype.webkitEnterFullscreen = function() {
+        return enterContained(this, false);
+      };
+      HTMLVideoElement.prototype.webkitExitFullscreen = function() {
+        return exitContained(false);
+      };
+    }
+    ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen', 'mozCancelFullScreen', 'msExitFullscreen'].forEach(function(fn) {
+      Document.prototype[fn] = function() {
+        return exitContained(false);
+      };
+    });
+    ['fullscreenElement', 'webkitFullscreenElement', 'mozFullScreenElement', 'msFullscreenElement'].forEach(function(prop) {
+      Object.defineProperty(Document.prototype, prop, {
+        configurable: true,
+        get: function() { return getActiveFs(); }
+      });
+    });
+    ['fullscreen', 'webkitIsFullScreen', 'mozFullScreen'].forEach(function(prop) {
+      Object.defineProperty(Document.prototype, prop, {
+        configurable: true,
+        get: function() { return Boolean(getActiveFs()); }
+      });
+    });
+    ['fullscreenEnabled', 'webkitFullscreenEnabled', 'mozFullScreenEnabled', 'msFullscreenEnabled'].forEach(function(prop) {
+      Object.defineProperty(Document.prototype, prop, {
+        configurable: true,
+        get: function() { return true; }
+      });
+    });
+  } catch (_) {}
+
+  window.addEventListener('message', function(e) {
+    if (!e || !e.data || !e.data.__atpVpFs) return;
+    if (e.data.__atpVpFs === 'enter' && !ONLY_SUBFRAMES) {
+      var frames = document.querySelectorAll('iframe');
+      for (var i = 0; i < frames.length; i++) {
+        if (frames[i].contentWindow === e.source) {
+          enterContained(frames[i], true);
+          break;
+        }
+      }
+    } else if (e.data.__atpVpFs === 'exit' && !ONLY_SUBFRAMES) {
+      if (getActiveFs() && getActiveFs().tagName === 'IFRAME') {
+        exitContained(true);
+      }
+    } else if (e.data.__atpVpFs === 'exitFromParent') {
+      if (getActiveFs()) exitContained(false);
+    }
+  });
+
+  window.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && getActiveFs()) {
+      e.preventDefault();
+      e.stopPropagation();
+      exitContained(false);
+    }
+  }, true);
+})();
+"#;
+    template.replace("__ONLY_SUBFRAMES__", if only_subframes { "true" } else { "false" })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NetworkConfig {
@@ -465,6 +627,25 @@ fn cmd_restart_app(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+async fn cmd_is_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    window
+        .is_fullscreen()
+        .map_err(|e| format!("获取全屏状态失败: {e}"))
+}
+
+#[tauri::command]
+async fn cmd_toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let cur = window
+        .is_fullscreen()
+        .map_err(|e| format!("读取全屏状态失败: {e}"))?;
+    let next = !cur;
+    window
+        .set_fullscreen(next)
+        .map_err(|e| format!("切换全屏失败: {e}"))?;
+    Ok(next)
+}
+
+#[tauri::command]
 async fn cmd_open_player_window(
     app: tauri::AppHandle,
     url: String,
@@ -527,6 +708,8 @@ async fn cmd_open_player_window(
         }
     }
 
+    let player_fs_script = contained_fullscreen_script(false);
+
     tauri::WebviewWindowBuilder::new(
         &app,
         label,
@@ -537,6 +720,7 @@ async fn cmd_open_player_window(
     .min_inner_size(640.0, 420.0)
     .center()
     .incognito(use_incognito)
+    .initialization_script(&player_fs_script)
     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
     .build()
     .map_err(|e| format!("创建内置播放窗口失败: {e}"))?;
@@ -827,6 +1011,15 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Some(win_cfg) = app.config().app.windows.first() {
+                let subframe_script = contained_fullscreen_script(true);
+                tauri::WebviewWindowBuilder::from_config(app.handle(), win_cfg)?
+                    .initialization_script(&subframe_script)
+                    .build()?;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             cmd_load_data,
             cmd_save_data,
@@ -839,6 +1032,8 @@ pub fn run() {
             cmd_detect_windows_proxy,
             cmd_detect_browsers,
             cmd_restart_app,
+            cmd_is_fullscreen,
+            cmd_toggle_fullscreen,
             cmd_open_player_window,
             cmd_open_in_browser,
             cmd_open_local_target,

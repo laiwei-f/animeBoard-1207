@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
   BookMarked,
   CalendarClock,
   Check,
-  Clapperboard,
+  ChevronLeft,
+  ChevronRight,
   Film,
   GitBranch,
   Info,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EnrichedAnime, EpisodeInfo, ExtraEpisodeDetail, OpenerConfig, SeriesSource } from '../types';
+import { formatDate, formatHM } from '../utils/date';
 import {
   entryKindLabel,
   getEpisodeInfo,
@@ -65,7 +67,7 @@ interface InspectorPanelProps {
     subIdx: number,
     updater: (prev: ExtraEpisodeDetail) => ExtraEpisodeDetail
   ) => void;
-  onJumpSource: (sourceId: string, sourceTitle: string) => void;
+  onJumpSource: (sourceId: string, sourceTitle: string, animeId?: string) => void;
   onLocateInBoard?: (id: string) => void;
   selectedVoiceActors?: string[];
   onFilterByVoiceActor?: (va: string) => void;
@@ -77,6 +79,22 @@ type EditingEpisodeTarget =
   | { kind: 'main'; epNo: number }
   | { kind: 'extra'; extraIdx: number; subIdx: number }
   | null;
+
+interface MiniCalEvent {
+  label: string;
+  time: string;
+  isExtra?: boolean;
+  isWatched: boolean;
+  isAired: boolean;
+  epNo?: number;
+}
+
+function parseYMFromStr(dateStr?: string): { year: number; month: number } | null {
+  if (!dateStr || !/^\d{4}-\d{2}/.test(dateStr)) return null;
+  const [y, m] = dateStr.split('-').map(Number);
+  if (!y || !m) return null;
+  return { year: y, month: m - 1 };
+}
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   item,
@@ -96,7 +114,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onCatchUpPart,
   onPlusTrackType,
   onFinishTrackType,
-  onToggleExtra,
+  onToggleExtra: _onToggleExtra,
   onPlusLit,
   onFinishLit,
   onSetWatchedEp,
@@ -112,12 +130,91 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 }) => {
   const [editingTarget, setEditingTarget] = useState<EditingEpisodeTarget>(null);
   const [newNoteText, setNewNoteText] = useState('');
+  const [miniCalMonth, setMiniCalMonth] = useState<{ year: number; month: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedCalDate, setSelectedCalDate] = useState<string>('');
   const sourceMap = new Map(seriesSources.map((s) => [s.id, s]));
+
+  const airDateMap = useMemo(() => {
+    const map = new Map<string, MiniCalEvent[]>();
+    if (!item || item.isMediaOnly) return map;
+    const now = new Date();
+
+    item.epSchedule.forEach((entry) => {
+      const dateKey = formatDate(entry.dateTime);
+      const isWatched = entry.epNo - item.startEp < item.watchedEp;
+      const isAired = now >= entry.dateTime;
+      const arr = map.get(dateKey) || [];
+      arr.push({
+        label: `第${entry.epNo}集`,
+        time: formatHM(entry.dateTime),
+        isWatched,
+        isAired,
+        epNo: entry.epNo,
+      });
+      map.set(dateKey, arr);
+    });
+
+    item.extraEpisodes.forEach((ex) => {
+      if (!ex.airDate) return;
+      const arr = map.get(ex.airDate) || [];
+      arr.push({
+        label: ex.count > 1 ? `${ex.epNo} (${ex.count}集)` : ex.epNo,
+        time: '特典',
+        isExtra: true,
+        isWatched: ex.watched >= ex.count,
+        isAired: ex.airedCount >= ex.count,
+      });
+      map.set(ex.airDate, arr);
+    });
+
+    if (map.size === 0 && item.actualStartStr && /^\d{4}-\d{2}-\d{2}$/.test(item.actualStartStr)) {
+      map.set(item.actualStartStr, [
+        {
+          label: '首播日',
+          time: item.effectivePremiereTime || '',
+          isWatched: item.watchedEp > 0 || item.status === '已看完',
+          isAired: true,
+        },
+      ]);
+    }
+    return map;
+  }, [item]);
 
   useEffect(() => {
     setEditingTarget(null);
     setNewNoteText('');
-  }, [item?.id]);
+    if (!item || item.isMediaOnly) {
+      setSelectedCalDate('');
+      return;
+    }
+    const now = new Date();
+    const curYmPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const todayKey = formatDate(now);
+    const allKeys = Array.from(airDateMap.keys()).sort();
+
+    let nextMonth = { year: now.getFullYear(), month: now.getMonth() };
+    let nextSelected = '';
+
+    if (allKeys.some((k) => k.startsWith(curYmPrefix))) {
+      nextSelected = airDateMap.has(todayKey)
+        ? todayKey
+        : allKeys.find((k) => k.startsWith(curYmPrefix) && k >= todayKey) ||
+          allKeys.find((k) => k.startsWith(curYmPrefix)) ||
+          '';
+    } else {
+      const nextUpcoming = allKeys.find((k) => k >= todayKey);
+      const fallbackKey = nextUpcoming || allKeys[allKeys.length - 1] || item.actualStartStr;
+      const parsed = parseYMFromStr(fallbackKey);
+      if (parsed) nextMonth = parsed;
+      nextSelected = nextUpcoming || allKeys[0] || '';
+    }
+
+    setMiniCalMonth(nextMonth);
+    setSelectedCalDate(nextSelected);
+  }, [item?.id, airDateMap]);
 
   if (!item) {
     return (
@@ -468,71 +565,254 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               })}
             </div>
 
-            {/* Extra Episodes Breakdown */}
-            {!item.isMediaOnly && item.extraEpisodes.length > 0 && (
-              <div className="border border-zinc-200 rounded-xl p-4 space-y-2">
-                <div className="text-xs font-semibold text-zinc-800 inline-flex items-center gap-1.5">
-                  <Clapperboard className="w-3.5 h-3.5 text-violet-600" />
-                  SP / OVA / OAD 明细
-                </div>
-                <div className="space-y-1.5">
-                  {item.extraEpisodes.map((ex) => (
-                    <div
-                      key={ex.idx}
-                      className="flex items-center justify-between gap-2 text-xs py-1 border-b border-zinc-100 last:border-b-0"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-medium text-zinc-800">{ex.epNo}</span>
-                        {ex.title && <span className="text-zinc-500 ml-1">· {ex.title}</span>}
-                        <span className="text-zinc-400 font-mono-num ml-1.5">
-                          ({ex.watched}/{ex.airedCount}/{ex.count})
-                        </span>
-                      </div>
-                      {ex.airedCount > 0 && (
+            {/* Compact Broadcast Mini Calendar & Schedule Summary */}
+            {!item.isMediaOnly && (() => {
+              const { year, month } = miniCalMonth;
+              const firstDay = new Date(year, month, 1);
+              const startOffset = (firstDay.getDay() + 6) % 7;
+              const daysInMonth = new Date(year, month + 1, 0).getDate();
+              const todayStr = formatDate(new Date());
+              const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+              const monthEventKeys = Array.from(airDateMap.keys())
+                .filter((k) => k.startsWith(ymPrefix))
+                .sort();
+              const startYm = parseYMFromStr(item.actualStartStr);
+              const endYm = parseYMFromStr(item.endDateStr);
+              const nowDate = new Date();
+              const selectedDayEvents = selectedCalDate ? airDateMap.get(selectedCalDate) || [] : [];
+
+              const shiftMonth = (delta: number) => {
+                const d = new Date(year, month + delta, 1);
+                setMiniCalMonth({ year: d.getFullYear(), month: d.getMonth() });
+              };
+
+              return (
+                <div className="border border-zinc-200 rounded-xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-800 inline-flex items-center gap-1.5">
+                      <CalendarClock className="w-3.5 h-3.5 text-teal-600" />
+                      播出日历与排期
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {startYm && (startYm.year !== year || startYm.month !== month) && (
                         <button
                           type="button"
-                          onClick={() => onToggleExtra(item.id, ex.idx)}
-                          className="px-2 py-0.5 text-[11px] bg-zinc-100 hover:bg-teal-600 hover:text-white rounded text-zinc-700 shrink-0 transition-colors"
+                          onClick={() => setMiniCalMonth(startYm)}
+                          className="px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-600"
                         >
-                          {ex.watched >= ex.count ? '重置' : '+1'}
+                          首播月
                         </button>
                       )}
+                      {(nowDate.getFullYear() !== year || nowDate.getMonth() !== month) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMiniCalMonth({ year: nowDate.getFullYear(), month: nowDate.getMonth() })
+                          }
+                          className="px-1.5 py-0.5 text-[10px] rounded bg-rose-50 hover:bg-rose-100 text-rose-700"
+                        >
+                          本月
+                        </button>
+                      )}
+                      {endYm &&
+                        !item.isManualCompleted &&
+                        (endYm.year !== year || endYm.month !== month) &&
+                        (!startYm || endYm.year !== startYm.year || endYm.month !== startYm.month) && (
+                          <button
+                            type="button"
+                            onClick={() => setMiniCalMonth(endYm)}
+                            className="px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-600"
+                          >
+                            完结月
+                          </button>
+                        )}
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Schedule & Season Parts */}
-            {!item.isMediaOnly && !item.isManualCompleted && (
-              <div className="border border-zinc-200 rounded-xl p-4 space-y-2 text-xs">
-                <div className="text-xs font-semibold text-zinc-800 mb-1 inline-flex items-center gap-1.5">
-                  <CalendarClock className="w-3.5 h-3.5 text-teal-600" />
-                  播出排期
-                </div>
-                <div className="flex justify-between text-zinc-600">
-                  <span>首播日期</span>
-                  <span className="font-mono-num text-zinc-900">
-                    {item.actualStartStr} {item.actualStartWeekday} {item.effectivePremiereTime}
-                  </span>
-                </div>
-                <div className="flex justify-between text-zinc-600">
-                  <span>更新周期</span>
-                  <span className="font-mono-num text-zinc-900">每 {item.cycle} 天</span>
-                </div>
-                <div className="flex justify-between text-zinc-600">
-                  <span>预计完结</span>
-                  <span className="font-mono-num text-zinc-900">
-                    {item.endDateStr} {item.endWeekday} {item.finalRegularTime}
-                  </span>
-                </div>
-                {item.hiatuses.length > 0 && (
-                  <div className="pt-1.5 border-t border-zinc-100 text-amber-700">
-                    断更记录：{item.hiatuses.length} 次（共顺延 {item.totalHiatusDays} 天）
                   </div>
-                )}
-              </div>
-            )}
+
+                  {/* Month Navigation */}
+                  <div className="flex items-center justify-between bg-zinc-50 border border-zinc-200/80 rounded-lg px-2 py-1.5">
+                    <button
+                      type="button"
+                      onClick={() => shiftMonth(-1)}
+                      className="p-1 rounded hover:bg-white text-zinc-500 hover:text-zinc-900 transition-colors"
+                      aria-label="上一月"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="font-mono-num text-xs font-semibold text-zinc-900">
+                      {year}年 {month + 1}月
+                      {monthEventKeys.length > 0 && (
+                        <span
+                          className="ml-1.5 text-[10px] font-normal text-teal-700 cursor-help"
+                          title={`当前选中的这部作品在 ${year} 年 ${month + 1} 月共有 ${monthEventKeys.length} 个播出日（含正片或特典）`}
+                        >
+                          ({monthEventKeys.length}天有播)
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => shiftMonth(1)}
+                      className="p-1 rounded hover:bg-white text-zinc-500 hover:text-zinc-900 transition-colors"
+                      aria-label="下一月"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Mini 7-Column Calendar Grid (Monday First) */}
+                  <div>
+                    <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-zinc-400 mb-1">
+                      {(['一', '二', '三', '四', '五', '六', '日'] as const).map((wd) => (
+                        <div key={wd} className="py-0.5">
+                          {wd}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-7 gap-1">
+                      {Array.from({ length: startOffset }, (_, i) => (
+                        <div key={`pad-${i}`} className="h-8" />
+                      ))}
+                      {Array.from({ length: daysInMonth }, (_, i) => {
+                        const day = i + 1;
+                        const dateKey = `${ymPrefix}-${String(day).padStart(2, '0')}`;
+                        const evs = airDateMap.get(dateKey) || [];
+                        const hasEvents = evs.length > 0;
+                        const isToday = dateKey === todayStr;
+                        const isSelected = dateKey === selectedCalDate;
+                        const hasExtra = evs.some((e) => e.isExtra);
+                        const allWatched = hasEvents && evs.every((e) => e.isWatched);
+                        const hasAiredUnwatched = hasEvents && evs.some((e) => e.isAired && !e.isWatched);
+
+                        const firstMain = evs.find((e) => !e.isExtra && typeof e.epNo === 'number');
+                        const badgeText = firstMain
+                          ? evs.filter((e) => !e.isExtra).length > 1
+                            ? `${firstMain.epNo}~`
+                            : `E${firstMain.epNo}`
+                          : hasExtra
+                          ? 'SP'
+                          : '';
+
+                        let cellTone = 'text-zinc-500 hover:bg-zinc-50';
+                        if (hasEvents) {
+                          if (allWatched) {
+                            cellTone = 'bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold';
+                          } else if (hasAiredUnwatched) {
+                            cellTone = 'bg-emerald-500 text-white border-emerald-600 font-semibold shadow-2xs';
+                          } else if (hasExtra && !firstMain) {
+                            cellTone = 'bg-violet-50 text-violet-800 border-violet-200 font-semibold';
+                          } else {
+                            cellTone = 'bg-sky-50 text-sky-800 border-sky-200 font-semibold';
+                          }
+                        }
+
+                        return (
+                          <button
+                            key={dateKey}
+                            type="button"
+                            onClick={() => setSelectedCalDate(dateKey)}
+                            title={
+                              hasEvents
+                                ? `${dateKey}: ${evs.map((e) => `${e.label}${e.time ? ` ${e.time}` : ''}`).join(' / ')}`
+                                : dateKey
+                            }
+                            className={`h-8 rounded-lg border text-[11px] font-mono-num flex flex-col items-center justify-center leading-none transition-all ${
+                              hasEvents ? '' : 'border-transparent'
+                            } ${cellTone} ${isToday ? 'ring-1 ring-rose-400' : ''} ${
+                              isSelected ? 'ring-2 ring-zinc-900 ring-offset-1' : ''
+                            }`}
+                          >
+                            <span>{day}</span>
+                            {badgeText && (
+                              <span
+                                className={`text-[8px] mt-0.5 leading-none ${
+                                  hasAiredUnwatched && !allWatched ? 'text-emerald-50' : 'opacity-80'
+                                }`}
+                              >
+                                {badgeText}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Color Legend + Selected Day Inline Detail */}
+                  <div className="flex items-center justify-between flex-wrap gap-2 text-[10px] text-zinc-500 pt-0.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-indigo-200 border border-indigo-300" />
+                        已看
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-emerald-500" />
+                        可看
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-sky-200 border border-sky-300" />
+                        待播
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-violet-200 border border-violet-300" />
+                        特典
+                      </span>
+                    </div>
+                    {selectedCalDate && (
+                      <span className="font-mono-num text-zinc-600">{selectedCalDate}</span>
+                    )}
+                  </div>
+
+                  {selectedDayEvents.length > 0 && (
+                    <div className="bg-zinc-50 border border-zinc-200/80 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0 truncate text-zinc-800">
+                        <span className="font-mono-num text-zinc-500 mr-1.5">{selectedCalDate.slice(5)}</span>
+                        {selectedDayEvents.map((ev, idx) => (
+                          <span key={idx} className="mr-1.5">
+                            <strong className={ev.isExtra ? 'text-violet-700' : 'text-zinc-900'}>{ev.label}</strong>
+                            {ev.time && <span className="font-mono-num text-zinc-500 ml-0.5">{ev.time}</span>}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange('episodes')}
+                        className="text-indigo-700 hover:text-indigo-900 font-medium shrink-0"
+                      >
+                        详情 →
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Concise Schedule Summary */}
+                  {!item.isManualCompleted && (
+                    <div className="pt-2 border-t border-zinc-100 space-y-1.5">
+                      <div className="flex justify-between text-zinc-600">
+                        <span>首播日期</span>
+                        <span className="font-mono-num text-zinc-900">
+                          {item.actualStartStr} {item.actualStartWeekday} {item.effectivePremiereTime}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-zinc-600">
+                        <span>更新周期</span>
+                        <span className="font-mono-num text-zinc-900">每 {item.cycle} 天</span>
+                      </div>
+                      <div className="flex justify-between text-zinc-600">
+                        <span>预计完结</span>
+                        <span className="font-mono-num text-zinc-900">
+                          {item.endDateStr} {item.endWeekday} {item.finalRegularTime}
+                        </span>
+                      </div>
+                      {item.hiatuses.length > 0 && (
+                        <div className="pt-1 border-t border-zinc-100 text-amber-700">
+                          断更记录：{item.hiatuses.length} 次（共顺延 {item.totalHiatusDays} 天）
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Subtle shortcut to view Adaptation Info */}
             {!item.isMediaOnly && item.adaptations.length > 0 && (
@@ -908,7 +1188,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             </div>
                             <button
                               type="button"
-                              onClick={() => onJumpSource(ad.sourceId, ad.sourceTitle)}
+                              onClick={() => onJumpSource(ad.sourceId, ad.sourceTitle, item.id)}
                               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-200 rounded hover:bg-amber-600 hover:text-white shrink-0 transition-colors"
                             >
                               定位原作 <ArrowUpRight className="w-3 h-3" />

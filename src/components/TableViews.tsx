@@ -6,10 +6,10 @@ import {
   CornerDownRight,
   Film,
   GitBranch,
-  Layers,
   Pencil,
   Plus,
   Trash2,
+  Tv,
 } from 'lucide-react';
 import type { EnrichedAnime, OpenerConfig, SeriesSource, SortMode, ViewMode } from '../types';
 import {
@@ -60,7 +60,7 @@ interface HierarchyVisual {
   rowBgClass: string;
   iconBoxClass: string;
   titleClass: string;
-  Icon: typeof Layers;
+  Icon: typeof Tv;
 }
 
 function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): HierarchyVisual {
@@ -114,9 +114,10 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
     kindLabel: entryKindLabel('main'),
     kindTextClass: 'text-indigo-700 font-semibold',
     rowBgClass: 'bg-white hover:bg-indigo-50/25',
-    iconBoxClass: 'w-6 h-6 rounded-md bg-indigo-50 border border-indigo-200/80 text-indigo-600',
+    iconBoxClass:
+      'w-6 h-6 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 border border-indigo-400/30 text-white shadow-2xs',
     titleClass: 'text-[14px] font-bold text-zinc-950',
-    Icon: Layers,
+    Icon: Tv,
   };
 }
 
@@ -752,7 +753,7 @@ export const TableViews: React.FC<TableViewsProps> = React.memo(({
                           <tr className="bg-indigo-50/40 border-b border-indigo-100/90">
                             <td colSpan={7} className="px-4 py-1.5 text-xs font-medium text-indigo-900/80">
                               <span className="inline-flex items-center gap-1.5">
-                                <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                                <Tv className="w-3.5 h-3.5 text-indigo-600" />
                                 {it.partNo && it.partNo > 0
                                   ? `第 ${it.partNo} 部主线分支 · ${it.title}${it.seriesPartLabel ? ` (${it.seriesPartLabel})` : ''}`
                                   : '未指定母作的外传 / 剧场版'}

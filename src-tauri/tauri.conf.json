@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "追番养肥看板 Pro",
         "width": 1380,
         "height": 860,

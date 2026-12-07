@@ -8,8 +8,10 @@ import {
   FolderTree,
   LayoutGrid,
   Library,
+  Maximize2,
   Menu,
   Mic,
+  Minimize2,
   MoveHorizontal,
   MoveVertical,
   PanelLeftOpen,
@@ -252,12 +254,14 @@ export default function App() {
   const [formPreset, setFormPreset] = useState<AnimeFormInitialPreset | null>(null);
   const [shelfOpen, setShelfOpen] = useState(false);
   const [shelfInitialDetailId, setShelfInitialDetailId] = useState<string | null>(null);
+  const [shelfInitialPreviewAnimeId, setShelfInitialPreviewAnimeId] = useState<string | null>(null);
   const [sourceEditorState, setSourceEditorState] = useState<{
     open: boolean;
     seriesScope: string | null;
     editSourceId: string | null;
   }>({ open: false, seriesScope: null, editSourceId: null });
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [isAppFullscreen, setIsAppFullscreen] = useState(false);
   const [localSettingsOpen, setLocalSettingsOpen] = useState(false);
   const [wipeOpen, setWipeOpen] = useState(false);
 
@@ -369,9 +373,56 @@ export default function App() {
     });
   }, [showToast]);
 
-  // Keyboard shortcuts: Ctrl+Z undo, / focus search, Escape closes top-most modal
+  // Main program fullscreen toggle (supports Tauri desktop .exe and browser fullscreen)
+  const toggleAppFullscreen = useCallback(async () => {
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      try {
+        const next = await invoke('cmd_toggle_fullscreen');
+        setIsAppFullscreen(Boolean(next));
+        return;
+      } catch {
+        // Fallback to browser fullscreen API below
+      }
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setIsAppFullscreen(true);
+      } else {
+        await document.exitFullscreen();
+        setIsAppFullscreen(false);
+      }
+    } catch {
+      showToast('当前环境不支持全屏切换');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      invoke('cmd_is_fullscreen')
+        .then((val) => setIsAppFullscreen(Boolean(val)))
+        .catch(() => undefined);
+    }
+    const onFsChange = () => {
+      if (!getTauriInvoke()) {
+        setIsAppFullscreen(Boolean(document.fullscreenElement));
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Keyboard shortcuts: F11 fullscreen, Ctrl+Z undo, / focus search, Escape closes top-most modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F11') {
+        e.preventDefault();
+        void toggleAppFullscreen();
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const inInput =
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
@@ -405,6 +456,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     handleUndo,
+    toggleAppFullscreen,
     pendingDeleteItem,
     pendingResetDemo,
     importCandidate,
@@ -900,12 +952,13 @@ export default function App() {
     commitStore(animeList, copy, calendarEvents);
   };
 
-  const handleJumpSource = (sourceId: string, sourceTitle: string) => {
+  const handleJumpSource = (sourceId: string, sourceTitle: string, animeId?: string) => {
     const found =
       seriesSources.find((s) => s.id === sourceId) ||
       seriesSources.find((s) => s.title === sourceTitle) ||
       null;
     setShelfInitialDetailId(found ? found.id : null);
+    setShelfInitialPreviewAnimeId(animeId || null);
     setShelfOpen(true);
   };
 
@@ -1192,6 +1245,19 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5 text-emerald-400" /> 新增番剧 / 外传
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleAppFullscreen()}
+                className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
+                  isAppFullscreen
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700 hover:bg-indigo-100'
+                    : 'bg-white border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:border-zinc-300'
+                }`}
+                title={isAppFullscreen ? '退出全屏 (F11)' : '程序全屏显示 (F11)'}
+                aria-label={isAppFullscreen ? '退出全屏' : '程序全屏显示'}
+              >
+                {isAppFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
               {!rightInspectorOpen && (
                 <button
@@ -1920,10 +1986,12 @@ export default function App() {
         onClose={() => {
           setShelfOpen(false);
           setShelfInitialDetailId(null);
+          setShelfInitialPreviewAnimeId(null);
         }}
         seriesSources={seriesSources}
         animeList={animeList}
         initialDetailSourceId={shelfInitialDetailId}
+        initialPreviewAnimeId={shelfInitialPreviewAnimeId}
         localOpenMode={localOpenMode}
         openerCfg={openerCfg}
         onPlusSourceKind={handlePlusSourceKind}

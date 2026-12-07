@@ -84,6 +84,7 @@ interface SeriesShelfModalProps {
   seriesSources: SeriesSource[];
   animeList: AnimeItem[];
   initialDetailSourceId: string | null;
+  initialPreviewAnimeId?: string | null;
   localOpenMode: string;
   openerCfg: OpenerConfig;
   onPlusSourceKind: (srcId: string, kind: VolKind) => void;
@@ -103,6 +104,7 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
   seriesSources,
   animeList,
   initialDetailSourceId,
+  initialPreviewAnimeId = null,
   localOpenMode,
   openerCfg,
   onPlusSourceKind,
@@ -126,9 +128,20 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
   useEffect(() => {
     if (open) {
       setDetailSourceId(initialDetailSourceId);
-      setPreviewAnimeId(null);
+      setPreviewAnimeId(initialPreviewAnimeId || null);
     }
-  }, [open, initialDetailSourceId]);
+  }, [open, initialDetailSourceId, initialPreviewAnimeId]);
+
+  useEffect(() => {
+    if (!open || !detailSourceId || !previewAnimeId) return;
+    const t = window.setTimeout(() => {
+      const el = document.querySelector('[data-adapted-vol="true"]');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [open, detailSourceId, previewAnimeId]);
 
   const filteredSources = useMemo(() => {
     const kw = search.trim().toLowerCase();
@@ -1055,6 +1068,7 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
                                     return (
                                       <div
                                         key={volNo}
+                                        data-adapted-vol={isAdaptedByPreview ? 'true' : undefined}
                                         className={`border rounded-xl p-3.5 space-y-2.5 text-xs transition-all ${
                                           isAdaptedByPreview
                                             ? v.read
