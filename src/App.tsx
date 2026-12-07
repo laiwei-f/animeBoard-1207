@@ -14,6 +14,7 @@ import {
   Minimize2,
   MoveHorizontal,
   MoveVertical,
+  Network,
   PanelLeftOpen,
   PanelRightOpen,
   Plus,
@@ -29,6 +30,7 @@ import { CalendarModal } from './components/CalendarModal';
 import { GridCardView } from './components/GridCardView';
 import { InspectorPanel, type InspectorTab } from './components/InspectorPanel';
 import { LocalOpenSettingsModal } from './components/LocalOpenSettingsModal';
+import { SeriesMindMapView } from './components/SeriesMindMapView';
 import { SeriesShelfModal } from './components/SeriesShelfModal';
 import { SeriesSourceEditorModal } from './components/SeriesSourceEditorModal';
 import { Sidebar } from './components/Sidebar';
@@ -1282,6 +1284,7 @@ export default function App() {
                   [
                     { id: 'grid', label: '卡片网格', icon: LayoutGrid, color: 'text-indigo-600' },
                     { id: 'bookshelf', label: '弧形书架', icon: Library, color: 'text-rose-600' },
+                    { id: 'mindmap', label: '思维导图', icon: Network, color: 'text-violet-600' },
                     { id: 'year', label: '年份分区', icon: AlignJustify, color: 'text-amber-600' },
                     { id: 'series', label: '系列聚合树', icon: FolderTree, color: 'text-emerald-600' },
                   ] as const
@@ -1797,6 +1800,45 @@ export default function App() {
               onPlusLit={handlePlusLit}
               localOpenMode={localOpenMode}
               openerCfg={openerCfg}
+              onToast={showToast}
+            />
+          ) : viewMode === 'mindmap' ? (
+            <SeriesMindMapView
+              items={displayedItems}
+              seriesSources={seriesSources}
+              selectedId={selectedItem?.id || ''}
+              locatedId={locatedAnimeId}
+              seriesFilter={seriesFilter}
+              localOpenMode={localOpenMode}
+              openerCfg={openerCfg}
+              onSelect={(id) => setSelectedId(id)}
+              onOpenDetail={(id) => {
+                setSelectedId(id);
+                setRightInspectorOpen(true);
+                setMobileInspectorOpen(true);
+              }}
+              onEdit={(item) => setFormPreset({ mode: 'edit', item })}
+              onAddSubSpinoff={(item) =>
+                setFormPreset({
+                  mode: 'create',
+                  presetSeriesName: item.seriesName || item.title,
+                  presetParentAnimeId: item.id,
+                  presetEntryKind: item.entryKind === 'spinoff' ? 'sub_spinoff' : 'spinoff',
+                })
+              }
+              onAddPart={(sName) =>
+                setFormPreset({
+                  mode: 'create',
+                  presetSeriesName: sName,
+                  presetEntryKind: 'main',
+                })
+              }
+              onPlusMain={handlePlusMain}
+              onPlusLit={handlePlusLit}
+              onOpenSeriesSourceModal={(sName) =>
+                setSourceEditorState({ open: true, seriesScope: sName, editSourceId: null })
+              }
+              onJumpSource={handleJumpSource}
               onToast={showToast}
             />
           ) : (

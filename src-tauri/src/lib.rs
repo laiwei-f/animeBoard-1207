@@ -176,6 +176,73 @@ fn contained_fullscreen_script(only_subframes: bool) -> String {
       exitContained(false);
     }
   }, true);
+
+  // Stay in current window: intercept window.open and target="_blank" play clicks
+  if (!window.__atpStayInWinInstalled) {
+    window.__atpStayInWinInstalled = true;
+    var navToUrl = function(rawUrl) {
+      if (!rawUrl) return;
+      try {
+        var abs = new URL(String(rawUrl), location.href).href;
+        if (/^https?:\/\//i.test(abs)) {
+          try {
+            (window.top || window).location.assign(abs);
+          } catch (_) {
+            location.assign(abs);
+          }
+        }
+      } catch (_) {}
+    };
+    try {
+      window.open = function(url) {
+        var s = url ? String(url).trim() : '';
+        if (s && s.toLowerCase() !== 'about:blank') {
+          navToUrl(s);
+          return window;
+        }
+        return {
+          closed: false,
+          focus: function() {},
+          close: function() {},
+          document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} },
+          location: {
+            set href(v) { navToUrl(v); },
+            get href() { return location.href; },
+            assign: navToUrl,
+            replace: navToUrl
+          }
+        };
+      };
+    } catch (_) {}
+
+    document.addEventListener('click', function(e) {
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var anchor = target.closest('a');
+      if (!anchor) return;
+      var tgt = (anchor.getAttribute('target') || '').trim().toLowerCase();
+      if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
+        var rawHref = (anchor.getAttribute('href') || '').trim();
+        if (rawHref && rawHref !== '#' && !/^javascript:/i.test(rawHref)) {
+          e.preventDefault();
+          e.stopPropagation();
+          navToUrl(anchor.href || rawHref);
+        } else {
+          anchor.setAttribute('target', ONLY_SUBFRAMES ? '_self' : '_top');
+        }
+      }
+    }, true);
+
+    document.addEventListener('submit', function(e) {
+      var form = e.target;
+      if (form && form.tagName === 'FORM') {
+        var tgt = (form.getAttribute('target') || '').trim().toLowerCase();
+        if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
+          form.setAttribute('target', ONLY_SUBFRAMES ? '_self' : '_top');
+        }
+      }
+    }, true);
+  }
 })();
 "#;
     template.replace("__ONLY_SUBFRAMES__", if only_subframes { "true" } else { "false" })
@@ -377,17 +444,8 @@ fn find_startup_network_config() -> NetworkConfig {
     NetworkConfig::default()
 }
 
-fn apply_startup_network_args() {
-    let cfg = find_startup_network_config();
+fn collect_network_browser_args(cfg: &NetworkConfig) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
-    if let Ok(existing) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
-        let t = existing.trim();
-        if !t.is_empty() {
-            args.push(t.to_string());
-        }
-    }
-
-    args.push("--autoplay-policy=no-user-gesture-required".to_string());
     if cfg.disable_quic {
         args.push("--disable-quic".to_string());
     }
@@ -415,11 +473,32 @@ fn apply_startup_network_args() {
             if !host.eq_ignore_ascii_case("localhost") && host != "127.0.0.1" {
                 rules.push_str(&format!(" , EXCLUDE {host}"));
             }
-            args.push(format!("\"--host-resolver-rules={rules}\""));
+            args.push(format!("--host-resolver-rules={rules}"));
         }
     }
     if cfg.ignore_cert_errors {
         args.push("--ignore-certificate-errors".to_string());
+    }
+    args
+}
+
+fn apply_startup_network_args() {
+    let cfg = find_startup_network_config();
+    let mut args: Vec<String> = Vec::new();
+    if let Ok(existing) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        let t = existing.trim();
+        if !t.is_empty() {
+            args.push(t.to_string());
+        }
+    }
+
+    args.push("--autoplay-policy=no-user-gesture-required".to_string());
+    for a in collect_network_browser_args(&cfg) {
+        if a.starts_with("--host-resolver-rules=") {
+            args.push(format!("\"{a}\""));
+        } else {
+            args.push(a);
+        }
     }
 
     std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args.join(" "));
@@ -709,6 +788,8 @@ async fn cmd_open_player_window(
     }
 
     let player_fs_script = contained_fullscreen_script(false);
+    let app_for_new_win = app.clone();
+    let label_for_new_win = label.to_string();
 
     tauri::WebviewWindowBuilder::new(
         &app,
@@ -721,6 +802,19 @@ async fn cmd_open_player_window(
     .center()
     .incognito(use_incognito)
     .initialization_script(&player_fs_script)
+    .on_new_window(move |new_url, _features| {
+        let s = new_url.as_str();
+        if s.starts_with("http://") || s.starts_with("https://") {
+            let app_c = app_for_new_win.clone();
+            let lbl = label_for_new_win.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(win) = app_c.get_webview_window(&lbl) {
+                    let _ = win.navigate(new_url);
+                }
+            });
+        }
+        tauri::webview::NewWindowResponse::Deny
+    })
     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
     .build()
     .map_err(|e| format!("创建内置播放窗口失败: {e}"))?;
@@ -1191,12 +1285,537 @@ mod win32_topmost {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod cdp_guard {
+    use serde_json::{json, Value};
+    use std::collections::{HashMap, HashSet};
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static PROFILE_PORTS: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+
+    fn ports_map() -> &'static Mutex<HashMap<String, u16>> {
+        PROFILE_PORTS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub fn get_active_or_allocate_port(profile_key: &str) -> (u16, bool) {
+        let mut guard = ports_map().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&existing) = guard.get(profile_key) {
+            let addr = SocketAddr::from(([127, 0, 0, 1], existing));
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok() {
+                return (existing, true);
+            }
+        }
+        let fresh = TcpListener::bind("127.0.0.1:0")
+            .ok()
+            .and_then(|l| l.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(9333);
+        guard.insert(profile_key.to_string(), fresh);
+        (fresh, false)
+    }
+
+    const STAY_IN_WINDOW_JS: &str = r#"
+(function() {
+  if (window.__atpCleanBrowserGuard) return;
+  window.__atpCleanBrowserGuard = true;
+  function navTop(rawUrl) {
+    if (!rawUrl) return;
+    try {
+      var abs = new URL(String(rawUrl), location.href).href;
+      if (/^https?:\/\//i.test(abs)) {
+        try {
+          (window.top || window).location.assign(abs);
+        } catch (_) {
+          location.assign(abs);
+        }
+      }
+    } catch (_) {}
+  }
+  try {
+    window.open = function(url) {
+      var s = url ? String(url).trim() : '';
+      if (s && s.toLowerCase() !== 'about:blank') {
+        navTop(s);
+        return window;
+      }
+      return {
+        closed: false,
+        focus: function() {},
+        close: function() {},
+        document: { open: function() {}, write: function() {}, writeln: function() {}, close: function() {} },
+        location: {
+          set href(v) { navTop(v); },
+          get href() { return location.href; },
+          assign: navTop,
+          replace: navTop
+        }
+      };
+    };
+  } catch (_) {}
+  document.addEventListener('click', function(e) {
+    var target = e.target;
+    if (!target || !target.closest) return;
+    var anchor = target.closest('a');
+    if (!anchor) return;
+    var tgt = (anchor.getAttribute('target') || '').trim().toLowerCase();
+    if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
+      var rawHref = (anchor.getAttribute('href') || '').trim();
+      if (rawHref && rawHref !== '#' && !/^javascript:/i.test(rawHref)) {
+        e.preventDefault();
+        e.stopPropagation();
+        navTop(anchor.href || rawHref);
+      } else {
+        anchor.setAttribute('target', '_top');
+      }
+    }
+  }, true);
+  document.addEventListener('auxclick', function(e) {
+    var target = e.target;
+    if (!target || !target.closest) return;
+    var anchor = target.closest('a');
+    if (anchor && anchor.href && /^https?:/i.test(anchor.href)) {
+      e.preventDefault();
+      e.stopPropagation();
+      navTop(anchor.href);
+    }
+  }, true);
+  document.addEventListener('submit', function(e) {
+    var form = e.target;
+    if (form && form.tagName === 'FORM') {
+      var tgt = (form.getAttribute('target') || '').trim().toLowerCase();
+      if (tgt && tgt !== '_self' && tgt !== '_top' && tgt !== '_parent') {
+        form.setAttribute('target', '_top');
+      }
+    }
+  }, true);
+})();
+"#;
+
+    fn fetch_browser_ws_path(port: u16) -> Option<String> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let req = format!(
+            "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).ok()?;
+        let mut buf = Vec::new();
+        let _ = stream.read_to_end(&mut buf);
+        let text = String::from_utf8_lossy(&buf);
+        let (_, body) = text.split_once("\r\n\r\n")?;
+        let v: Value = serde_json::from_str(body.trim()).ok()?;
+        let ws_url = v.get("webSocketDebuggerUrl")?.as_str()?;
+        let rest = ws_url.strip_prefix("ws://")?;
+        let idx = rest.find('/')?;
+        Some(rest[idx..].to_string())
+    }
+
+    fn ws_handshake(port: u16, ws_path: &str) -> Option<TcpStream> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+        let req = format!(
+            "GET {ws_path} HTTP/1.1\r\n\
+             Host: 127.0.0.1:{port}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).ok()?;
+        let mut hdr = Vec::new();
+        let mut byte = [0u8; 1];
+        while hdr.len() < 8192 {
+            if stream.read_exact(&mut byte).is_err() {
+                return None;
+            }
+            hdr.push(byte[0]);
+            if hdr.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        let hdr_str = String::from_utf8_lossy(&hdr);
+        if hdr_str.contains(" 101 ") {
+            Some(stream)
+        } else {
+            None
+        }
+    }
+
+    fn ws_send_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x80 | (opcode & 0x0f));
+        let len = payload.len();
+        if len < 126 {
+            frame.push(0x80 | (len as u8));
+        } else if len <= 65535 {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        let mask = [0x37u8, 0x91, 0x53, 0xA2];
+        frame.extend_from_slice(&mask);
+        for (i, &b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i & 3]);
+        }
+        stream.write_all(&frame)
+    }
+
+    enum WsEvent {
+        Text(String),
+        Timeout,
+        Closed,
+    }
+
+    fn ws_read_message(stream: &mut TcpStream) -> WsEvent {
+        let mut full_payload = Vec::new();
+        loop {
+            let mut h2 = [0u8; 2];
+            match stream.read_exact(&mut h2) {
+                Ok(_) => {}
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    if full_payload.is_empty() {
+                        return WsEvent::Timeout;
+                    }
+                    continue;
+                }
+                Err(_) => return WsEvent::Closed,
+            }
+
+            let fin = (h2[0] & 0x80) != 0;
+            let opcode = h2[0] & 0x0f;
+            let masked = (h2[1] & 0x80) != 0;
+            let mut len = (h2[1] & 0x7f) as usize;
+
+            if len == 126 {
+                let mut b = [0u8; 2];
+                if stream.read_exact(&mut b).is_err() {
+                    return WsEvent::Closed;
+                }
+                len = u16::from_be_bytes(b) as usize;
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                if stream.read_exact(&mut b).is_err() {
+                    return WsEvent::Closed;
+                }
+                len = u64::from_be_bytes(b) as usize;
+            }
+
+            let mut mask = [0u8; 4];
+            if masked && stream.read_exact(&mut mask).is_err() {
+                return WsEvent::Closed;
+            }
+
+            if len > 16 * 1024 * 1024 {
+                return WsEvent::Closed;
+            }
+            let mut payload = vec![0u8; len];
+            if len > 0 && stream.read_exact(&mut payload).is_err() {
+                return WsEvent::Closed;
+            }
+            if masked {
+                for (i, b) in payload.iter_mut().enumerate() {
+                    *b ^= mask[i & 3];
+                }
+            }
+
+            match opcode {
+                0x8 => return WsEvent::Closed,
+                0x9 => {
+                    let _ = ws_send_frame(stream, 0xA, &payload);
+                    continue;
+                }
+                0xA => continue,
+                0x1 | 0x0 => {
+                    full_payload.extend_from_slice(&payload);
+                    if fin {
+                        return WsEvent::Text(String::from_utf8_lossy(&full_payload).to_string());
+                    }
+                }
+                _ => {
+                    if fin && full_payload.is_empty() {
+                        return WsEvent::Timeout;
+                    }
+                }
+            }
+        }
+    }
+
+    fn send_cdp(
+        stream: &mut TcpStream,
+        seq: &mut u64,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) {
+        *seq += 1;
+        let mut msg = json!({
+            "id": *seq,
+            "method": method,
+            "params": params
+        });
+        if let Some(sid) = session_id {
+            if let Some(obj) = msg.as_object_mut() {
+                obj.insert("sessionId".to_string(), Value::String(sid.to_string()));
+            }
+        }
+        let _ = ws_send_frame(stream, 0x1, msg.to_string().as_bytes());
+    }
+
+    pub fn spawn_clean_browser_cdp_guard(port: u16) {
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(12);
+            let mut ws_path: Option<String> = None;
+            while Instant::now() < deadline {
+                if let Some(p) = fetch_browser_ws_path(port) {
+                    ws_path = Some(p);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            let Some(path) = ws_path else {
+                return;
+            };
+            let Some(mut stream) = ws_handshake(port, &path) else {
+                return;
+            };
+
+            let mut seq: u64 = 0;
+            let mut target_to_session: HashMap<String, String> = HashMap::new();
+            let mut session_to_target: HashMap<String, String> = HashMap::new();
+            let mut attached_targets: HashSet<String> = HashSet::new();
+            let mut pending_popups: HashMap<String, (String, Instant)> = HashMap::new();
+
+            send_cdp(
+                &mut stream,
+                &mut seq,
+                None,
+                "Target.setDiscoverTargets",
+                json!({ "discover": true }),
+            );
+            send_cdp(&mut stream, &mut seq, None, "Target.getTargets", json!({}));
+
+            let attach_if_needed = |stream: &mut TcpStream,
+                                    seq: &mut u64,
+                                    attached: &mut HashSet<String>,
+                                    tid: &str| {
+                if attached.insert(tid.to_string()) {
+                    send_cdp(
+                        stream,
+                        seq,
+                        None,
+                        "Target.attachToTarget",
+                        json!({ "targetId": tid, "flatten": true }),
+                    );
+                }
+            };
+
+            let redirect_popup = |stream: &mut TcpStream,
+                                  seq: &mut u64,
+                                  t2s: &HashMap<String, String>,
+                                  popup_tid: &str,
+                                  opener_tid: &str,
+                                  url: &str| {
+                if let Some(opener_sid) = t2s.get(opener_tid) {
+                    send_cdp(
+                        stream,
+                        seq,
+                        Some(opener_sid),
+                        "Page.navigate",
+                        json!({ "url": url }),
+                    );
+                }
+                send_cdp(
+                    stream,
+                    seq,
+                    None,
+                    "Target.closeTarget",
+                    json!({ "targetId": popup_tid }),
+                );
+            };
+
+            loop {
+                let ev = ws_read_message(&mut stream);
+                match ev {
+                    WsEvent::Closed => break,
+                    WsEvent::Timeout => {
+                        let now = Instant::now();
+                        pending_popups
+                            .retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(6));
+                    }
+                    WsEvent::Text(raw) => {
+                        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+                            continue;
+                        };
+
+                        // Handle initial Target.getTargets response
+                        if let Some(infos) = val
+                            .get("result")
+                            .and_then(|r| r.get("targetInfos"))
+                            .and_then(|t| t.as_array())
+                        {
+                            for info in infos {
+                                if info.get("type").and_then(|x| x.as_str()) == Some("page") {
+                                    if let Some(tid) = info.get("targetId").and_then(|x| x.as_str()) {
+                                        attach_if_needed(&mut stream, &mut seq, &mut attached_targets, tid);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
+                        let Some(method) = val.get("method").and_then(|m| m.as_str()) else {
+                            continue;
+                        };
+                        let params = val.get("params").cloned().unwrap_or(Value::Null);
+
+                        match method {
+                            "Target.targetCreated" => {
+                                let info = &params["targetInfo"];
+                                if info.get("type").and_then(|x| x.as_str()) != Some("page") {
+                                    continue;
+                                }
+                                let Some(tid) = info.get("targetId").and_then(|x| x.as_str()) else {
+                                    continue;
+                                };
+                                let url = info.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                                if let Some(opener_id) =
+                                    info.get("openerId").and_then(|x| x.as_str())
+                                {
+                                    if url.starts_with("http://") || url.starts_with("https://") {
+                                        redirect_popup(
+                                            &mut stream,
+                                            &mut seq,
+                                            &target_to_session,
+                                            tid,
+                                            opener_id,
+                                            url,
+                                        );
+                                    } else {
+                                        pending_popups.insert(
+                                            tid.to_string(),
+                                            (opener_id.to_string(), Instant::now()),
+                                        );
+                                        attach_if_needed(
+                                            &mut stream,
+                                            &mut seq,
+                                            &mut attached_targets,
+                                            tid,
+                                        );
+                                    }
+                                } else {
+                                    attach_if_needed(
+                                        &mut stream,
+                                        &mut seq,
+                                        &mut attached_targets,
+                                        tid,
+                                    );
+                                }
+                            }
+                            "Target.targetInfoChanged" => {
+                                let info = &params["targetInfo"];
+                                let Some(tid) = info.get("targetId").and_then(|x| x.as_str()) else {
+                                    continue;
+                                };
+                                let url = info.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                                if let Some((opener_id, _)) = pending_popups.get(tid).cloned() {
+                                    if url.starts_with("http://") || url.starts_with("https://") {
+                                        pending_popups.remove(tid);
+                                        redirect_popup(
+                                            &mut stream,
+                                            &mut seq,
+                                            &target_to_session,
+                                            tid,
+                                            &opener_id,
+                                            url,
+                                        );
+                                    }
+                                }
+                            }
+                            "Target.attachedToTarget" => {
+                                let Some(sid) = params.get("sessionId").and_then(|x| x.as_str()) else {
+                                    continue;
+                                };
+                                let info = &params["targetInfo"];
+                                if let Some(tid) = info.get("targetId").and_then(|x| x.as_str()) {
+                                    target_to_session.insert(tid.to_string(), sid.to_string());
+                                    session_to_target.insert(sid.to_string(), tid.to_string());
+                                    if pending_popups.contains_key(tid) {
+                                        send_cdp(&mut stream, &mut seq, Some(sid), "Page.enable", json!({}));
+                                    } else {
+                                        send_cdp(&mut stream, &mut seq, Some(sid), "Page.enable", json!({}));
+                                        send_cdp(
+                                            &mut stream,
+                                            &mut seq,
+                                            Some(sid),
+                                            "Page.addScriptToEvaluateOnNewDocument",
+                                            json!({ "source": STAY_IN_WINDOW_JS }),
+                                        );
+                                        send_cdp(
+                                            &mut stream,
+                                            &mut seq,
+                                            Some(sid),
+                                            "Runtime.evaluate",
+                                            json!({ "expression": STAY_IN_WINDOW_JS }),
+                                        );
+                                    }
+                                }
+                            }
+                            "Page.frameNavigated" => {
+                                let Some(sid) = val.get("sessionId").and_then(|x| x.as_str()) else {
+                                    continue;
+                                };
+                                let Some(tid) = session_to_target.get(sid).cloned() else {
+                                    continue;
+                                };
+                                if let Some((opener_id, _)) = pending_popups.get(&tid).cloned() {
+                                    let url = params["frame"]["url"].as_str().unwrap_or("");
+                                    if url.starts_with("http://") || url.starts_with("https://") {
+                                        pending_popups.remove(&tid);
+                                        redirect_popup(
+                                            &mut stream,
+                                            &mut seq,
+                                            &target_to_session,
+                                            &tid,
+                                            &opener_id,
+                                            url,
+                                        );
+                                    }
+                                }
+                            }
+                            "Target.targetDestroyed" => {
+                                if let Some(tid) = params.get("targetId").and_then(|x| x.as_str()) {
+                                    pending_popups.remove(tid);
+                                    attached_targets.remove(tid);
+                                    if let Some(sid) = target_to_session.remove(tid) {
+                                        session_to_target.remove(&sid);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
 #[tauri::command]
 async fn cmd_open_in_browser(
     app: tauri::AppHandle,
     url: String,
     browser_exe: String,
     app_mode: Option<bool>,
+    isolate_clean_profile: Option<bool>,
 ) -> Result<(), String> {
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -1211,6 +1830,7 @@ async fn cmd_open_in_browser(
 
     let exe_lower = exe_trimmed.to_ascii_lowercase();
     let use_app = app_mode.unwrap_or(true);
+    let use_isolated = isolate_clean_profile.unwrap_or(true);
     let is_firefox = exe_lower.contains("firefox");
 
     if (exe_trimmed.contains('\\') || exe_trimmed.contains('/')) && !Path::new(exe_trimmed).exists() {
@@ -1240,9 +1860,12 @@ async fn cmd_open_in_browser(
     };
 
     #[cfg(not(target_os = "windows"))]
-    let _ = &app;
+    let _ = (&app, use_isolated);
 
     let mut cmd = Command::new(exe_trimmed);
+    #[cfg(target_os = "windows")]
+    let mut spawn_cdp_port: Option<u16> = None;
+
     if is_firefox {
         if use_app {
             cmd.arg("-new-window").arg(trimmed);
@@ -1250,6 +1873,33 @@ async fn cmd_open_in_browser(
             cmd.arg(trimmed);
         }
     } else if use_app {
+        #[cfg(target_os = "windows")]
+        if use_isolated {
+            let browser_stem = Path::new(exe_trimmed)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "chromium".to_string());
+            if let Ok(base_dir) = resolve_storage_dir(&app) {
+                let profile_dir = base_dir.join("CleanBrowserProfile").join(&browser_stem);
+                if fs::create_dir_all(&profile_dir).is_ok() {
+                    let profile_key = profile_dir.to_string_lossy().to_string();
+                    let (port, already_alive) = cdp_guard::get_active_or_allocate_port(&profile_key);
+                    cmd.arg(format!("--user-data-dir={profile_key}"));
+                    cmd.arg(format!("--remote-debugging-port={port}"));
+                    cmd.arg("--remote-allow-origins=*");
+                    cmd.arg("--no-first-run");
+                    cmd.arg("--no-default-browser-check");
+                    let net_cfg = find_startup_network_config();
+                    for a in collect_network_browser_args(&net_cfg) {
+                        cmd.arg(a);
+                    }
+                    if !already_alive {
+                        spawn_cdp_port = Some(port);
+                    }
+                }
+            }
+        }
         cmd.arg(format!("--app={trimmed}"));
     } else {
         cmd.arg(trimmed);
@@ -1259,8 +1909,13 @@ async fn cmd_open_in_browser(
         .map_err(|e| format!("启动指定浏览器失败: {e}"))?;
 
     #[cfg(target_os = "windows")]
-    if use_app && !target_exe_name.is_empty() {
-        win32_topmost::spawn_keep_above_board_watcher(target_exe_name, before_hwnds, board_hwnd);
+    {
+        if let Some(port) = spawn_cdp_port {
+            cdp_guard::spawn_clean_browser_cdp_guard(port);
+        }
+        if use_app && !target_exe_name.is_empty() {
+            win32_topmost::spawn_keep_above_board_watcher(target_exe_name, before_hwnds, board_hwnd);
+        }
     }
 
     Ok(())

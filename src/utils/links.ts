@@ -146,6 +146,7 @@ export interface BrowserPlayerConfig {
   browserName: string;
   browserExe: string;
   appMode: boolean;
+  isolateCleanProfile: boolean;
 }
 
 export function getPlayerWindowMode(): PlayerWindowMode {
@@ -167,6 +168,7 @@ export function getBrowserPlayerConfig(): BrowserPlayerConfig {
       browserName: String(parsed.browserName || '自动优先 Brave / Edge'),
       browserExe: String(parsed.browserExe || ''),
       appMode: parsed.appMode !== false,
+      isolateCleanProfile: parsed.isolateCleanProfile !== false,
     };
   } catch {
     return {
@@ -174,6 +176,7 @@ export function getBrowserPlayerConfig(): BrowserPlayerConfig {
       browserName: '自动优先 Brave / Edge',
       browserExe: '',
       appMode: true,
+      isolateCleanProfile: true,
     };
   }
 }
@@ -213,6 +216,7 @@ export async function openTauriBrowserWindow(
     let browserExe = (overrideCfg?.browserExe ?? saved.browserExe).trim();
     let browserName = overrideCfg?.browserName ?? saved.browserName;
     const appMode = overrideCfg?.appMode ?? saved.appMode;
+    const isolateCleanProfile = overrideCfg?.isolateCleanProfile ?? saved.isolateCleanProfile;
 
     if (!browserExe) {
       const detected = (await invoke('cmd_detect_browsers')) as DetectedBrowser[];
@@ -230,6 +234,7 @@ export async function openTauriBrowserWindow(
       url: href,
       browserExe,
       appMode,
+      isolateCleanProfile,
     });
     if (browserExe) {
       onToast?.(`已用 ${browserName}${appMode ? ' (纯净独立窗)' : ''} 打开播放`);

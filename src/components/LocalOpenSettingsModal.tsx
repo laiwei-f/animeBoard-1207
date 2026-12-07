@@ -329,6 +329,22 @@ export const LocalOpenSettingsModal: React.FC<LocalOpenSettingsModalProps> = ({
                   />
                   <span>使用无地址栏纯净应用窗口模式启动（--app 模式，观感与独立播放器一致）</span>
                 </label>
+
+                {browserCfg.appMode && (
+                  <label className="flex items-start gap-2 cursor-pointer select-none text-zinc-700 pl-0.5">
+                    <input
+                      type="checkbox"
+                      checked={browserCfg.isolateCleanProfile}
+                      onChange={(e) =>
+                        updateBrowserCfg({ ...browserCfg, isolateCleanProfile: e.target.checked })
+                      }
+                      className="rounded border-zinc-300 mt-0.5"
+                    />
+                    <span>
+                      锁定纯净播放窗（点击网页内「开始播放」等外跳链接时留在当前窗口内播放，不跳出到主浏览器；登录态独立保存）
+                    </span>
+                  </label>
+                )}
               </div>
             )}
           </div>
