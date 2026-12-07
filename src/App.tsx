@@ -30,6 +30,7 @@ import { SeriesSourceEditorModal } from './components/SeriesSourceEditorModal';
 import { Sidebar } from './components/Sidebar';
 import { TableViews } from './components/TableViews';
 import { ConfirmDialog, WipeConfirmModal } from './components/WipeConfirmModal';
+import { PlayerProvider } from './context/PlayerContext';
 import type {
   AnimeItem,
   CalendarEvent,
@@ -70,11 +71,13 @@ import {
   toggleSourceVolumeRead,
 } from './utils/series';
 import {
+  flushPendingStoreWrite,
   getDefaultAnimeList,
   getDefaultCalendarEvents,
   getDefaultSeriesSources,
   idbGet,
   loadInitialStore,
+  scheduleWriteStore,
   STORAGE_KEY,
   wipeAllDataStorage,
   writeStoreNow,
@@ -272,12 +275,12 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
-  // Persist helper
+  // Persist helper (debounced to avoid blocking UI on rapid edits, flushed on unload)
   const commitStore = useCallback(
     (nextAnime: AnimeItem[], nextSources: SeriesSource[], nextEvents: CalendarEvent[], recordUndo = true) => {
       if (recordUndo) {
         setUndoStack((prev) => [
-          ...prev.slice(-19),
+          ...prev.slice(-14),
           {
             animeList,
             seriesSources,
@@ -288,7 +291,7 @@ export default function App() {
       setAnimeList(nextAnime);
       setSeriesSources(nextSources);
       setCalendarEvents(nextEvents);
-      void writeStoreNow({
+      scheduleWriteStore({
         animeList: nextAnime,
         seriesSources: nextSources,
         calendarEvents: nextEvents,
@@ -296,6 +299,21 @@ export default function App() {
     },
     [animeList, seriesSources, calendarEvents]
   );
+
+  // Flush pending debounced writes before page hide or close
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushPendingStoreWrite();
+    };
+    const handleUnload = () => flushPendingStoreWrite();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('beforeunload', handleUnload);
+      flushPendingStoreWrite();
+    };
+  }, []);
 
   // Async restore from IndexedDB / Tauri disk if newer
   useEffect(() => {
@@ -396,12 +414,25 @@ export default function App() {
     shelfOpen,
   ]);
 
-  // Live clock + notification tick (every 15s)
+  // Live clock + notification tick (every 30s; only recalculate airing metrics on minute change & if airing items exist)
+  const hasOngoingAiringRef = useRef(false);
+  useEffect(() => {
+    hasOngoingAiringRef.current = animeList.some(
+      (a) => !a.isCompleted && !isMediaOnlyFormat(a.mediaFormat)
+    );
+  }, [animeList]);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNowFormatted(getNowFormatted());
-      setTickVersion((v) => v + 1);
-    }, 15000);
+      const nextNow = getNowFormatted();
+      setNowFormatted((prev) => {
+        if (prev === nextNow) return prev;
+        if (hasOngoingAiringRef.current) {
+          setTickVersion((v) => v + 1);
+        }
+        return nextNow;
+      });
+    }, 30000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -566,20 +597,8 @@ export default function App() {
         return false;
       }
 
-      if (kw) {
-        const hay = [
-          item.title,
-          item.seriesName,
-          item.seriesPartLabel,
-          item.storyTimelineDesc,
-          item.spinoffAnchorNote,
-          ...item.voiceActors,
-          ...item.displayNotes,
-          ...item.adaptations.map((a) => `${a.sourceTitle} ${a.rangeText}`),
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(kw)) return false;
+      if (kw && !(item.searchHaystack || '').includes(kw)) {
+        return false;
       }
 
       return true;
@@ -958,7 +977,8 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#f8f8f7] text-zinc-900 flex flex-col lg:flex-row">
+    <PlayerProvider localOpenMode={localOpenMode} openerCfg={openerCfg} onToast={showToast}>
+      <div className="h-screen w-screen overflow-hidden bg-[#f8f8f7] text-zinc-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       {leftSidebarOpen && (
         <div className="hidden lg:flex h-full">
@@ -1673,6 +1693,7 @@ export default function App() {
               items={displayedItems}
               selectedId={selectedItem?.id || ''}
               locatedId={locatedAnimeId}
+              locateRequest={locateRequest}
               onSelect={(id) => {
                 setSelectedId(id);
                 setRightInspectorOpen(true);
@@ -2072,6 +2093,7 @@ export default function App() {
           {toastMsg}
         </div>
       )}
-    </div>
+      </div>
+    </PlayerProvider>
   );
 }

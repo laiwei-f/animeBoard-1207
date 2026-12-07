@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, BookOpen, FileText, Folder, Globe, Plus, Trash2, ChevronDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ExternalLink, FileText, Folder, Globe, Play, Plus, Trash2 } from 'lucide-react';
+import { useInAppPlayer } from '../context/PlayerContext';
 import type { LinkItem, OpenerConfig } from '../types';
 import {
   isLocalPath,
@@ -10,6 +11,7 @@ import {
   safeHref,
   toLocalPathForShell,
 } from '../utils/links';
+import { isLikelyVideoLink } from '../utils/player';
 
 interface ReadLinksProps {
   links: LinkItem[];
@@ -40,6 +42,7 @@ export const ReadLinks: React.FC<ReadLinksProps> = ({
 }) => {
   const [menuIdx, setMenuIdx] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const player = useInAppPlayer();
 
   useEffect(() => {
     if (menuIdx === null) return;
@@ -171,34 +174,86 @@ export const ReadLinks: React.FC<ReadLinksProps> = ({
 
         const href = safeHref(l.url);
         const urlPreview = formatUrlPreview(l.url);
+        const videoLike = isLikelyVideoLink(l.url, fallbackLabel);
+        const webLinksAll = links.filter((x) => x.url && !isLocalPath(x.url));
+        const webIndex = Math.max(
+          0,
+          webLinksAll.findIndex((x) => x.url === l.url && x.label === l.label)
+        );
+
+        const openInPlayer = () => {
+          onLinkSelect?.();
+          if (player) {
+            player.openInAppPlayer({
+              title: label,
+              links: webLinksAll.length > 0 ? webLinksAll : [l],
+              initialIndex: webIndex,
+            });
+          } else {
+            openExternalOrLocalLink(l.url, localOpenMode, openerCfg, onToast);
+          }
+        };
+
+        const openExternal = () => {
+          onLinkSelect?.();
+          openExternalOrLocalLink(l.url, localOpenMode, openerCfg, onToast);
+        };
+
         return (
-          <a
-            key={`${l.url}-${i}`}
-            href={href || '#'}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              e.preventDefault();
-              onLinkSelect?.();
-              openExternalOrLocalLink(l.url, localOpenMode, openerCfg, onToast);
-            }}
-            title={l.url}
-            className={`inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950 bg-zinc-100/80 hover:bg-sky-50 border border-zinc-200/80 hover:border-sky-200 transition-colors ${
-              compactIconsOnly ? 'p-1 rounded' : 'px-2 py-0.5 rounded'
-            }`}
-          >
-            <Globe className="w-3 h-3 shrink-0 text-sky-600" />
-            {!compactIconsOnly && (
-              <>
-                <span className="max-w-[90px] truncate shrink-0">{label}</span>
-                {showUrlText && urlPreview && (
-                  <span className="font-mono text-[11px] font-normal text-sky-700/85 truncate max-w-[180px] underline decoration-sky-300/70 underline-offset-2">
-                    {urlPreview}
-                  </span>
-                )}
-              </>
+          <span key={`${l.url}-${i}`} className="inline-flex items-center">
+            <a
+              href={href || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                if (videoLike && player) openInPlayer();
+                else openExternal();
+              }}
+              title={videoLike && player ? `程序内播放：${l.url}` : l.url}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                videoLike && player
+                  ? 'text-indigo-900 hover:text-white bg-indigo-50/90 hover:bg-indigo-600 border border-indigo-200/90 hover:border-indigo-600'
+                  : 'text-zinc-700 hover:text-zinc-950 bg-zinc-100/80 hover:bg-sky-50 border border-zinc-200/80 hover:border-sky-200'
+              } ${
+                compactIconsOnly
+                  ? 'p-1 rounded'
+                  : player
+                  ? 'px-2 py-0.5 rounded-l'
+                  : 'px-2 py-0.5 rounded'
+              }`}
+            >
+              {videoLike && player ? (
+                <Play className="w-3 h-3 shrink-0 fill-current" />
+              ) : (
+                <Globe className="w-3 h-3 shrink-0 text-sky-600" />
+              )}
+              {!compactIconsOnly && (
+                <>
+                  <span className="max-w-[90px] truncate shrink-0">{label}</span>
+                  {showUrlText && urlPreview && (
+                    <span className="font-mono text-[11px] font-normal opacity-80 truncate max-w-[180px] underline underline-offset-2">
+                      {urlPreview}
+                    </span>
+                  )}
+                </>
+              )}
+            </a>
+            {!compactIconsOnly && player && (
+              <button
+                type="button"
+                onClick={() => (videoLike ? openExternal() : openInPlayer())}
+                title={videoLike ? '在外部浏览器打开' : '在程序内试播/内嵌预览'}
+                className={`px-1 py-0.5 text-xs border border-l-0 rounded-r transition-colors ${
+                  videoLike
+                    ? 'text-indigo-700 bg-indigo-50/80 hover:bg-sky-600 hover:text-white border-indigo-200/90'
+                    : 'text-zinc-500 bg-zinc-100/80 hover:bg-indigo-600 hover:text-white border-zinc-200/80'
+                }`}
+              >
+                {videoLike ? <ExternalLink className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              </button>
             )}
-          </a>
+          </span>
         );
       })}
       {extraCount > 0 && <span className="text-[11px] text-zinc-400 font-mono">+{extraCount}</span>}

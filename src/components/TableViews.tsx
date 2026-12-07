@@ -120,7 +120,7 @@ function getHierarchyVisual(item: EnrichedAnime, treeIndentDepth?: number): Hier
   };
 }
 
-export const TableViews: React.FC<TableViewsProps> = ({
+export const TableViews: React.FC<TableViewsProps> = React.memo(({
   viewMode,
   items,
   seriesSources,
@@ -863,4 +863,4 @@ export const TableViews: React.FC<TableViewsProps> = ({
       })}
     </div>
   );
-};
+});

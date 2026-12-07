@@ -264,6 +264,7 @@ export interface EnrichedAnime extends AnimeItem {
   resolvedLinks: LinkItem[];
   displayNotes: string[];
   voiceActors: string[];
+  searchHaystack?: string;
   epSchedule: EpScheduleEntry[];
   lineageChain?: EnrichedAnime[];
   treeIndentDepth?: number;

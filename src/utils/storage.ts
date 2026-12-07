@@ -570,7 +570,18 @@ export function loadInitialStore(): TrackerStore {
   };
 }
 
+let pendingWriteTimer: number | null = null;
+let pendingWritePayload: TrackerStore | null = null;
+let pendingQuotaCb: (() => void) | undefined;
+
 export function writeStoreNow(payload: TrackerStore, onQuotaWarning?: () => void): void {
+  if (pendingWriteTimer !== null) {
+    window.clearTimeout(pendingWriteTimer);
+    pendingWriteTimer = null;
+  }
+  pendingWritePayload = null;
+  pendingQuotaCb = undefined;
+
   const full: TrackerStore = { ...payload, savedAt: Date.now() };
   let json: string;
   try {
@@ -592,6 +603,36 @@ export function writeStoreNow(payload: TrackerStore, onQuotaWarning?: () => void
   const invoke = getTauriInvoke();
   if (invoke) {
     void invoke('cmd_save_data', { json }).catch(() => {});
+  }
+}
+
+export function scheduleWriteStore(payload: TrackerStore, delayMs = 320, onQuotaWarning?: () => void): void {
+  pendingWritePayload = payload;
+  pendingQuotaCb = onQuotaWarning;
+  if (pendingWriteTimer !== null) {
+    window.clearTimeout(pendingWriteTimer);
+  }
+  pendingWriteTimer = window.setTimeout(() => {
+    pendingWriteTimer = null;
+    const toWrite = pendingWritePayload;
+    const cb = pendingQuotaCb;
+    pendingWritePayload = null;
+    pendingQuotaCb = undefined;
+    if (toWrite) writeStoreNow(toWrite, cb);
+  }, delayMs);
+}
+
+export function flushPendingStoreWrite(): void {
+  if (pendingWriteTimer !== null) {
+    window.clearTimeout(pendingWriteTimer);
+    pendingWriteTimer = null;
+  }
+  if (pendingWritePayload) {
+    const toWrite = pendingWritePayload;
+    const cb = pendingQuotaCb;
+    pendingWritePayload = null;
+    pendingQuotaCb = undefined;
+    writeStoreNow(toWrite, cb);
   }
 }
 

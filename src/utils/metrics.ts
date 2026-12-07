@@ -391,6 +391,18 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
   const resolvedLinks = normalizeLinks(item);
   const displayNotes = normalizeNotes(item);
   const voiceActors = normalizeVoiceActors(item);
+  const searchHaystack = [
+    item.title,
+    seriesName,
+    seriesPartLabel,
+    storyTimelineDesc,
+    spinoffAnchorNote,
+    ...voiceActors,
+    ...displayNotes,
+    ...adaptations.map((a) => `${a.sourceTitle} ${a.rangeText}`),
+  ]
+    .join(' ')
+    .toLowerCase();
 
   if (isMediaOnlyFormat(mediaFormat)) {
     const litTracks = buildLitTracks(item, mediaFormat);
@@ -466,6 +478,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
       resolvedLinks,
       displayNotes,
       voiceActors,
+      searchHaystack,
       epSchedule: [],
     };
   }
@@ -557,6 +570,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
       resolvedLinks,
       displayNotes,
       voiceActors,
+      searchHaystack,
       epSchedule: [],
     };
   }
@@ -831,6 +845,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
     resolvedLinks,
     displayNotes,
     voiceActors,
+    searchHaystack,
     epSchedule: epSchedule.map((s) => ({ epNo: s.epNo, dateTime: s.dateTime })),
   };
 }

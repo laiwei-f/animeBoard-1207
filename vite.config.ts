@@ -3,12 +3,15 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {viteSingleFile} from 'vite-plugin-singlefile';
 
 export default defineConfig(() => {
+  const isSingleFile = process.env.VITE_SINGLE_FILE === 'true';
   return {
     plugins: [
       react(),
       tailwindcss(),
+      ...(isSingleFile ? [viteSingleFile()] : []),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -16,7 +19,7 @@ export default defineConfig(() => {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
         closeBundle(error?: Error): void {
-          if (error) {
+          if (error || isSingleFile) {
             return;
           }
           const distDir = path.resolve(__dirname, 'dist');

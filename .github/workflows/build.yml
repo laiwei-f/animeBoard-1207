@@ -1,4 +1,4 @@
-name: Build Anime Tracker Pro
+name: Build Anime Tracker Pro (Tauri Windows EXE)
 
 on:
   push:
@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  build-windows-exe:
+    runs-on: windows-latest
 
     steps:
       - name: Checkout repository
@@ -21,23 +21,39 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install dependencies
+        shell: pwsh
         run: |
-          if [ -f package-lock.json ]; then
+          if (Test-Path package-lock.json) {
             npm ci
-          else
+          } else {
             npm install
-          fi
+          }
 
       - name: Type check
         run: npm run lint
 
-      - name: Build production bundle
-        run: npx vite build --base=./
+      - name: Build Tauri portable Windows EXE
+        run: npm run tauri:build
 
-      - name: Upload dist artifact
+      - name: Prepare portable EXE artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item "src-tauri/target/release/anime-tracker-pro.exe" "release/追番养肥看板Pro.exe"
+          Get-Item "release/追番养肥看板Pro.exe" | Format-List Name, Length
+
+      - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: anime-tracker-dist
-          path: dist
+          name: anime-tracker-pro-windows-exe
+          path: release/追番养肥看板Pro.exe
           if-no-files-found: error
