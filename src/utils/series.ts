@@ -1,4 +1,4 @@
-import type { SeriesSource, SourceType, VolKind, VolumeItem } from '../types';
+import type { AdaptationItem, SeriesSource, SourceType, VolKind, VolumeItem } from '../types';
 import { normalizeLinkList } from './links';
 
 export const VOL_KINDS: VolKind[] = ['正卷', '前传', '后传', '外传', 'SP'];
@@ -389,6 +389,74 @@ export function buildRangeTextFromPicked(entries: VolEntryWithIdx[]): string {
     }
   });
   return parts.join(', ');
+}
+
+export function resolveAdaptedVolIndices(
+  src: SeriesSource | null | undefined,
+  matchedAdaptations: AdaptationItem[]
+): Set<number> {
+  const result = new Set<number>();
+  if (!src || matchedAdaptations.length === 0) return result;
+  const entries = getVolEntries(src);
+  if (entries.length === 0) return result;
+
+  // Map (kind, numberInKind) -> global entry idx
+  const lookup = new Map<string, number>();
+  const kindCounters: Record<string, number> = {};
+  entries.forEach((en) => {
+    kindCounters[en.kind] = (kindCounters[en.kind] || 0) + 1;
+    lookup.set(`${en.kind}:${kindCounters[en.kind]}`, en.idx);
+  });
+
+  matchedAdaptations.forEach((ad) => {
+    if (Array.isArray(ad.adaptedVolumes) && ad.adaptedVolumes.length > 0) {
+      ad.adaptedVolumes.forEach((idx) => {
+        if (idx >= 0 && idx < entries.length) result.add(idx);
+      });
+      return;
+    }
+
+    const text = (ad.rangeText || '').trim();
+    if (!text) return;
+
+    // Fallback: parse rangeText such as "第1~6卷", "第1, 3~4卷", "外传1~2", "SP 1"
+    const segments = text.split(/[,，、;；]+/).map((s) => s.trim()).filter(Boolean);
+    let lastKind: VolKind = '正卷';
+
+    segments.forEach((seg) => {
+      let kind: VolKind = lastKind;
+      if (/前传/.test(seg)) kind = '前传';
+      else if (/后传/.test(seg)) kind = '后传';
+      else if (/外传/.test(seg)) kind = '外传';
+      else if (/SP/i.test(seg)) kind = 'SP';
+      else if (/正卷|第/.test(seg)) kind = '正卷';
+      lastKind = kind;
+
+      const rangeMatch = seg.match(/(\d+)\s*[~\-–—到至]\s*(\d+)/);
+      if (rangeMatch) {
+        const start = parseInt(rangeMatch[1], 10);
+        const end = parseInt(rangeMatch[2], 10);
+        if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
+          for (let n = start; n <= Math.min(end, start + 500); n++) {
+            const idx = lookup.get(`${kind}:${n}`);
+            if (idx !== undefined) result.add(idx);
+          }
+        }
+        return;
+      }
+
+      const singleMatches = seg.match(/\d+/g);
+      if (singleMatches) {
+        singleMatches.forEach((numStr) => {
+          const n = parseInt(numStr, 10);
+          const idx = lookup.get(`${kind}:${n}`);
+          if (idx !== undefined) result.add(idx);
+        });
+      }
+    });
+  });
+
+  return result;
 }
 
 export function migrateVolumesToReadFlags(sources: SeriesSource[]): { sources: SeriesSource[]; changed: boolean } {

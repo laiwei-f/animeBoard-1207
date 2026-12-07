@@ -76,6 +76,20 @@ export function normalizeNotes(item: Partial<AnimeItem>): string[] {
   return [];
 }
 
+export function normalizeVoiceActors(item: Partial<AnimeItem>): string[] {
+  if (!Array.isArray(item.voiceActors)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  item.voiceActors.forEach((va) => {
+    const clean = String(va || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  });
+  return out;
+}
+
 export function normalizeEpisodes(eps?: EpisodeInfo[]): EpisodeInfo[] {
   if (!Array.isArray(eps)) return [];
   return eps
@@ -249,7 +263,7 @@ export function buildLitTracks(item: Partial<AnimeItem>, fmt: MediaFormat | stri
     const t = Math.max(1, Number(total) || 1);
     const w = Math.min(t, Math.max(0, Number(watched) || 0));
     return {
-      key: 'LIT',
+      key: `LIT_${litKey}`,
       litKey,
       label,
       isMain: false,
@@ -376,6 +390,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
   const adaptations = normalizeAdaptations(item, sourceMap);
   const resolvedLinks = normalizeLinks(item);
   const displayNotes = normalizeNotes(item);
+  const voiceActors = normalizeVoiceActors(item);
 
   if (isMediaOnlyFormat(mediaFormat)) {
     const litTracks = buildLitTracks(item, mediaFormat);
@@ -450,6 +465,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
       totalHiatusDays: 0,
       resolvedLinks,
       displayNotes,
+      voiceActors,
       epSchedule: [],
     };
   }
@@ -540,6 +556,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
       totalHiatusDays: 0,
       resolvedLinks,
       displayNotes,
+      voiceActors,
       epSchedule: [],
     };
   }
@@ -813,6 +830,7 @@ export function computeAnimeMetrics(item: AnimeItem, sourceMap: Map<string, Seri
     pendingSeasonParts,
     resolvedLinks,
     displayNotes,
+    voiceActors,
     epSchedule: epSchedule.map((s) => ({ epNo: s.epNo, dateTime: s.dateTime })),
   };
 }
@@ -849,6 +867,42 @@ export function compareItemsInGroup(a: EnrichedAnime, b: EnrichedAnime, sortBy: 
   if (sortBy === 'endDateAsc') return a.endDateTime.getTime() - b.endDateTime.getTime();
   if (sortBy === 'stockDesc') return b.stockEp - a.stockEp;
   return (b.updatedAt || 0) - (a.updatedAt || 0);
+}
+
+export function sortItemsForGrid(items: EnrichedAnime[], sortBy: SortMode): EnrichedAnime[] {
+  const rankMap: Record<EntryKind, number> = { main: 0, movie: 1, spinoff: 2, sub_spinoff: 3 };
+  const groups = new Map<string, EnrichedAnime[]>();
+  items.forEach((item) => {
+    const key = item.seriesName ? `series:${item.seriesName}` : `single:${item.id}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
+  });
+
+  const groupEntries = Array.from(groups.values()).map((group) => {
+    const sorted = [...group].sort((a, b) => {
+      const oa = a.storyOrder !== null ? a.storyOrder : 999999;
+      const ob = b.storyOrder !== null ? b.storyOrder : 999999;
+      if (oa !== ob) return oa - ob;
+      if (rankMap[a.entryKind] !== rankMap[b.entryKind]) return rankMap[a.entryKind] - rankMap[b.entryKind];
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+    return {
+      items: sorted,
+      maxUpdated: Math.max(...sorted.map((x) => x.updatedAt || 0)),
+      minEndTime: Math.min(...sorted.map((x) => x.endDateTime.getTime())),
+      maxStock: Math.max(...sorted.map((x) => x.stockEp)),
+      minOrder: Math.min(...sorted.map((x) => (x.storyOrder !== null ? x.storyOrder : 999999))),
+    };
+  });
+
+  groupEntries.sort((ga, gb) => {
+    if (sortBy === 'stockDesc' && gb.maxStock !== ga.maxStock) return gb.maxStock - ga.maxStock;
+    if (sortBy === 'endDateAsc' && ga.minEndTime !== gb.minEndTime) return ga.minEndTime - gb.minEndTime;
+    if (sortBy === 'storyOrderAsc' && ga.minOrder !== gb.minOrder) return ga.minOrder - gb.minOrder;
+    return gb.maxUpdated - ga.maxUpdated;
+  });
+
+  return groupEntries.flatMap((g) => g.items);
 }
 
 export function buildTreeOrderedSeriesItems(items: EnrichedAnime[], sortBy: SortMode): EnrichedAnime[] {

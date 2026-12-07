@@ -3,6 +3,7 @@ import {
   Bell,
   BookMarked,
   Calendar,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   Download,
@@ -10,6 +11,7 @@ import {
   FolderSync,
   Laptop,
   LayoutGrid,
+  Mic,
   PanelLeftClose,
   RotateCcw,
   Trash2,
@@ -43,6 +45,16 @@ interface SidebarProps {
   onSelectEntryKind: (k: EntryKindFilter) => void;
   seriesOnly: boolean;
   onToggleSeriesOnly: () => void;
+  voiceActors: Array<{ name: string; count: number }>;
+  voiceActorFilters: string[];
+  voiceActorMatchMode: 'or' | 'and';
+  onToggleVoiceActor: (va: string) => void;
+  onChangeVoiceActorMatchMode: (mode: 'or' | 'and') => void;
+  onClearVoiceActors: () => void;
+  years: Array<{ year: string; count: number }>;
+  yearFilters: string[];
+  onToggleYear: (year: string) => void;
+  onClearYears: () => void;
   onOpenShelf: () => void;
   onOpenCalendar: () => void;
   onOpenSourceManager: () => void;
@@ -66,6 +78,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectEntryKind,
   seriesOnly,
   onToggleSeriesOnly,
+  voiceActors,
+  voiceActorFilters,
+  voiceActorMatchMode,
+  onToggleVoiceActor,
+  onChangeVoiceActorMatchMode,
+  onClearVoiceActors,
+  years,
+  yearFilters,
+  onToggleYear,
+  onClearYears,
   onOpenShelf,
   onOpenCalendar,
   onOpenSourceManager,
@@ -84,10 +106,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [collapsedSections, setCollapsedSections] = useState<{
     status: boolean;
     kind: boolean;
+    year: boolean;
+    voiceActor: boolean;
     tools: boolean;
-  }>({ status: false, kind: false, tools: false });
+  }>({ status: false, kind: false, year: false, voiceActor: false, tools: false });
 
-  const toggleSection = (key: 'status' | 'kind' | 'tools') => {
+  const toggleSection = (key: 'status' | 'kind' | 'year' | 'voiceActor' | 'tools') => {
     setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -162,7 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="space-y-1">
           <div
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
-              currentFilter === 'all' && entryKindFilter === 'all' && !seriesOnly
+              currentFilter === 'all' &&
+              entryKindFilter === 'all' &&
+              !seriesOnly &&
+              voiceActorFilters.length === 0 &&
+              yearFilters.length === 0
                 ? 'bg-zinc-200/70 text-zinc-900'
                 : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
             }`}
@@ -172,6 +200,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => {
                 onSelectFilter('all');
                 onSelectEntryKind('all');
+                onClearVoiceActors();
+                onClearYears();
               }}
               className="flex items-center gap-2.5 flex-1 text-left"
             >
@@ -355,6 +385,161 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
             </div>
+          )}
+        </div>
+
+        {/* Year Filter (Multi-select) */}
+        <div className="border-t border-zinc-200/80 pt-3.5">
+          <button
+            type="button"
+            onClick={() => toggleSection('year')}
+            className="w-full flex items-center justify-between px-2 mb-2 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="w-3 h-3 text-indigo-600" />
+              <span>年份多选筛选</span>
+              {yearFilters.length > 0 && (
+                <span className="font-mono-num text-[10px] text-indigo-700 font-semibold">
+                  ({yearFilters.length})
+                </span>
+              )}
+            </span>
+            {collapsedSections.year ? (
+              <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+            )}
+          </button>
+          {!collapsedSections.year && (
+            years.length === 0 ? (
+              <p className="px-2 py-1 text-[11px] text-zinc-400">暂无年份数据</p>
+            ) : (
+              <div className="space-y-2">
+                {yearFilters.length > 0 && (
+                  <div className="flex items-center justify-between px-1 text-[11px]">
+                    <span className="text-indigo-700 font-medium">已选 {yearFilters.length} 个年份</span>
+                    <button
+                      type="button"
+                      onClick={onClearYears}
+                      className="text-zinc-400 hover:text-rose-600 transition-colors"
+                    >
+                      清空
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1 px-1 max-h-36 overflow-y-auto">
+                  {years.map((y) => {
+                    const active = yearFilters.includes(y.year);
+                    return (
+                      <button
+                        key={y.year}
+                        type="button"
+                        onClick={() => onToggleYear(y.year)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors ${
+                          active
+                            ? 'bg-indigo-600 text-white font-medium'
+                            : 'text-zinc-600 bg-zinc-100/80 hover:bg-indigo-50 hover:text-indigo-800'
+                        }`}
+                      >
+                        <span className="font-mono-num whitespace-nowrap">{y.year}</span>
+                        <span className={`font-mono-num text-[10px] ${active ? 'text-indigo-100' : 'text-zinc-400'}`}>
+                          {y.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )
+          )}
+        </div>
+
+        {/* Voice Actor Filter (Multi-select) */}
+        <div className="border-t border-zinc-200/80 pt-3.5">
+          <button
+            type="button"
+            onClick={() => toggleSection('voiceActor')}
+            className="w-full flex items-center justify-between px-2 mb-2 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Mic className="w-3 h-3 text-sky-600" />
+              <span>声优多选筛选</span>
+              {voiceActorFilters.length > 0 && (
+                <span className="font-mono-num text-[10px] text-sky-700 font-semibold">
+                  ({voiceActorFilters.length})
+                </span>
+              )}
+            </span>
+            {collapsedSections.voiceActor ? (
+              <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+            )}
+          </button>
+          {!collapsedSections.voiceActor && (
+            voiceActors.length === 0 ? (
+              <p className="px-2 py-1 text-[11px] text-zinc-400">可在编辑番剧时添加声优标签</p>
+            ) : (
+              <div className="space-y-2">
+                {voiceActorFilters.length > 0 && (
+                  <div className="flex items-center justify-between px-1 text-[11px]">
+                    {voiceActorFilters.length >= 2 ? (
+                      <div className="inline-flex items-center bg-zinc-100 rounded-md p-0.5 border border-zinc-200/80">
+                        <button
+                          type="button"
+                          onClick={() => onChangeVoiceActorMatchMode('or')}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                            voiceActorMatchMode === 'or' ? 'bg-white text-sky-700 shadow-xs' : 'text-zinc-500'
+                          }`}
+                        >
+                          任一
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChangeVoiceActorMatchMode('and')}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                            voiceActorMatchMode === 'and' ? 'bg-white text-sky-700 shadow-xs' : 'text-zinc-500'
+                          }`}
+                        >
+                          同台
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-sky-700 font-medium">已选 1 位声优</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClearVoiceActors}
+                      className="text-zinc-400 hover:text-rose-600 transition-colors"
+                    >
+                      清空
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1 px-1 max-h-36 overflow-y-auto">
+                  {voiceActors.map((va) => {
+                    const active = voiceActorFilters.includes(va.name);
+                    return (
+                      <button
+                        key={va.name}
+                        type="button"
+                        onClick={() => onToggleVoiceActor(va.name)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors ${
+                          active
+                            ? 'bg-sky-600 text-white font-medium'
+                            : 'text-zinc-600 bg-zinc-100/80 hover:bg-sky-50 hover:text-sky-800'
+                        }`}
+                      >
+                        <span className="truncate max-w-[110px]">{va.name}</span>
+                        <span className={`font-mono-num text-[10px] ${active ? 'text-sky-100' : 'text-zinc-400'}`}>
+                          {va.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )
           )}
         </div>
 

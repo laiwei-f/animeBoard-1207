@@ -1,0 +1,43 @@
+name: Build Anime Tracker Pro
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npx vite build --base=./
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-tracker-dist
+          path: dist
+          if-no-files-found: error

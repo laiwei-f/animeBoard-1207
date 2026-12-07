@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookMarked,
   ChevronDown,
@@ -28,6 +28,8 @@ interface TableViewsProps {
   seriesSources: SeriesSource[];
   sortBy: SortMode;
   selectedId: string;
+  locatedId?: string;
+  locateRequest?: { id: string; seq: number } | null;
   nowFormatted: string;
   localOpenMode: string;
   openerCfg: OpenerConfig;
@@ -124,6 +126,8 @@ export const TableViews: React.FC<TableViewsProps> = ({
   seriesSources,
   sortBy,
   selectedId,
+  locatedId,
+  locateRequest,
   nowFormatted,
   localOpenMode,
   openerCfg,
@@ -146,6 +150,27 @@ export const TableViews: React.FC<TableViewsProps> = ({
 }) => {
   const [collapsedSeries, setCollapsedSeries] = useState<Set<string>>(new Set());
   const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!locateRequest?.id) return;
+    const target = items.find((it) => it.id === locateRequest.id);
+    if (!target) return;
+    if (viewMode === 'series' && target.seriesName) {
+      setCollapsedSeries((prev) => {
+        if (!prev.has(target.seriesName)) return prev;
+        const next = new Set(prev);
+        next.delete(target.seriesName);
+        return next;
+      });
+      setGroupLimits((prev) => {
+        const key = `series:${target.seriesName}`;
+        return prev[key] === Infinity ? prev : { ...prev, [key]: Infinity };
+      });
+    } else if (viewMode === 'year') {
+      const yKey = `year:${target.groupYear || '未指定年份'}`;
+      setGroupLimits((prev) => (prev[yKey] === Infinity ? prev : { ...prev, [yKey]: Infinity }));
+    }
+  }, [locateRequest, items, viewMode]);
 
   const toggleCollapse = (sName: string) => {
     setCollapsedSeries((prev) => {
@@ -242,6 +267,7 @@ export const TableViews: React.FC<TableViewsProps> = ({
 
   const renderRow = (item: EnrichedAnime, hideSeriesTag: boolean, indentDepth = 0, watchGuideNo?: number) => {
     const isSelected = item.id === selectedId;
+    const isLocated = item.id === locatedId;
     const swatch = getSeriesSwatch(item.seriesName);
     const vis = getHierarchyVisual(item, hideSeriesTag ? indentDepth : undefined);
     const IconComp = vis.Icon;
@@ -258,7 +284,9 @@ export const TableViews: React.FC<TableViewsProps> = ({
         data-anime-row-id={item.id}
         onClick={() => onSelect(item.id)}
         className={`border-b border-zinc-200/70 last:border-b-0 transition-colors cursor-pointer ${
-          isSelected
+          isLocated
+            ? 'bg-indigo-50/90 ring-2 ring-inset ring-indigo-500'
+            : isSelected
             ? 'bg-gradient-to-r from-indigo-100/75 via-sky-50/85 to-teal-50/45 shadow-[inset_0_1px_0_rgba(99,102,241,0.22),inset_0_-1px_0_rgba(99,102,241,0.22)]'
             : item.isUpdatingToday
             ? 'bg-rose-50/30 hover:bg-rose-50/50'

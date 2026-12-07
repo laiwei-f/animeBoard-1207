@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Pencil, Plus, Sparkles, Star } from 'lucide-react';
+import { Check, Pencil, Plus, Sparkles } from 'lucide-react';
 import type { EnrichedAnime } from '../types';
 import { entryKindLabel, mediaFormatLabel } from '../utils/metrics';
 import { getSeriesSwatch } from '../utils/series';
@@ -7,6 +7,7 @@ import { getSeriesSwatch } from '../utils/series';
 interface GridCardViewProps {
   items: EnrichedAnime[];
   selectedId: string;
+  locatedId?: string;
   onSelect: (id: string) => void;
   onOpenDetail?: (id: string) => void;
   onEdit: (item: EnrichedAnime) => void;
@@ -21,6 +22,7 @@ interface GridCardViewProps {
 export const GridCardView: React.FC<GridCardViewProps> = ({
   items,
   selectedId,
+  locatedId,
   onSelect,
   onOpenDetail,
   onEdit,
@@ -120,6 +122,7 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
     >
       {items.map((item) => {
         const isSelected = item.id === selectedId;
+        const isLocated = item.id === locatedId;
         const st = statusStyle(item);
         const swatch = getSeriesSwatch(item.seriesName);
         const primaryTrack = item.progressTracks[0];
@@ -136,17 +139,20 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
         return (
           <article
             key={item.id}
+            data-anime-card-id={item.id}
             onClick={() => onSelect(item.id)}
             style={{ height: `${safeHeight}px` }}
             className={`group bg-white rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 overflow-hidden ${
               isCompact ? 'p-4' : 'p-5'
             } ${
-              isSelected
+              isLocated
+                ? 'border-indigo-600 ring-2 ring-indigo-500 ring-offset-2 shadow-lg'
+                : isSelected
                 ? 'border-zinc-900 shadow-sm'
                 : 'border-zinc-200/90 hover:border-zinc-400'
             }`}
           >
-            {/* Top header: Title + Clean Unboxed Metadata */}
+            {/* Top Header: Title + Row 1 (Series · EntryKind) + Row 2 (Watch Progress · Year) */}
             <div className="shrink-0">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="text-[15px] font-semibold text-zinc-900 leading-snug line-clamp-1">
@@ -160,16 +166,19 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
                 )}
               </div>
 
-              <div className="mt-1 flex items-center flex-wrap gap-1.5 text-[11px] text-zinc-500">
-                <span className="inline-flex items-center gap-1">
+              {/* Row 1: Series & Entry Kind on the same line */}
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500 min-w-0">
+                <span className="inline-flex items-center gap-1 min-w-0 truncate">
                   {item.seriesName && (
                     <span className="w-1.5 h-1.5 rounded-[2px] shrink-0" style={{ backgroundColor: swatch }} />
                   )}
-                  <span>{item.seriesName || '独立作品'}</span>
+                  <span className="truncate">{item.seriesName || '独立作品'}</span>
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="shrink-0">
+                  ·
+                </span>
                 <span
-                  className={
+                  className={`shrink-0 whitespace-nowrap ${
                     item.entryKind === 'main'
                       ? 'text-indigo-700 font-medium'
                       : item.entryKind === 'spinoff'
@@ -177,95 +186,36 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
                       : item.entryKind === 'sub_spinoff'
                       ? 'text-amber-700 font-medium'
                       : 'text-sky-700 font-medium'
-                  }
+                  }`}
                 >
                   {entryKindLabel(item.entryKind)}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className={`inline-flex items-center gap-1 ${st.tone}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
-                  {st.text}
-                </span>
+              </div>
+
+              {/* Row 2: Watching Progress & Year on the next line */}
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <div className="inline-flex items-center gap-1.5 min-w-0">
+                  <span className={`inline-flex items-center gap-1 shrink-0 ${st.tone}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
+                    {st.text}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0 text-zinc-300">
+                    ·
+                  </span>
+                  <span className="font-mono-num text-zinc-700 font-medium truncate">
+                    {primaryTrack ? `${primaryTrack.watched}/${primaryTrack.total}${primaryTrack.unit || '集'}` : '0/0集'}
+                  </span>
+                  {!item.isMediaOnly && item.stockEp > 0 && (
+                    <span className="text-zinc-400 shrink-0 tabular-nums">囤{item.stockEp}</span>
+                  )}
+                </div>
                 {item.groupYear !== '未指定年份' && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{item.groupYear}</span>
-                  </>
+                  <span className="shrink-0 tabular-nums text-zinc-400">{item.groupYear}</span>
                 )}
               </div>
-            </div>
 
-            {/* Centerpiece Editorial Showcase */}
-            <div
-              className={`border-y border-zinc-100 flex-1 min-h-0 flex flex-col justify-between ${
-                isCompact ? 'my-2.5 py-2' : 'my-3.5 py-3'
-              }`}
-            >
-              {verticalShowcase ? (
-                <div className="flex-1 min-h-0 flex items-start justify-between gap-4">
-                  <div
-                    className="writing-vertical-rl font-editorial text-zinc-900 leading-relaxed tracking-wider overflow-hidden max-h-full select-text"
-                    style={{ fontSize: `${titleFontSize}px` }}
-                  >
-                    {item.title}
-                  </div>
-                  <div className="flex-1 flex flex-col justify-between h-full text-right text-xs text-zinc-500 min-w-0">
-                    <div>
-                      <div className="font-mono-num text-base font-semibold text-zinc-900">
-                        {primaryTrack ? `${primaryTrack.watched}/${primaryTrack.total}` : '0/0'}
-                        <span className="text-xs font-normal text-zinc-400 ml-0.5">
-                          {primaryTrack?.unit || '集'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-zinc-400 mt-0.5">
-                        {item.isMediaOnly
-                          ? item.litSerialStatus
-                          : item.stockEp > 0
-                          ? `已囤 ${item.stockEp} 集`
-                          : '已追平'}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      {item.seriesPartLabel && (
-                        <div className="text-[11px] text-zinc-600 truncate">{item.seriesPartLabel}</div>
-                      )}
-                      <div className="text-[11px] text-zinc-400 truncate">
-                        {item.bingeForecastText || item.countdownText}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
-                  <div
-                    className="font-editorial font-semibold text-zinc-900 leading-snug line-clamp-2"
-                    style={{ fontSize: `${Math.max(16, titleFontSize - 2)}px` }}
-                  >
-                    {item.seriesPartLabel || item.storyTimelineDesc || item.title}
-                  </div>
-                  <div className="space-y-1.5 text-xs text-zinc-500">
-                    <div className="flex items-center justify-between font-mono-num">
-                      <span>
-                        进度 {primaryTrack ? `${primaryTrack.watched}/${primaryTrack.total}${primaryTrack.unit || '集'}` : '—'}
-                      </span>
-                      <span>
-                        {item.isMediaOnly
-                          ? item.litSerialStatus
-                          : item.stockEp > 0
-                          ? `囤 ${item.stockEp} 集`
-                          : '已追平'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-zinc-400 truncate">
-                      {item.bingeForecastText || item.countdownText}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Minimal Hairline Progress Indicator */}
-              <div className="shrink-0 w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden relative mt-2">
+              {/* Hairline Progress Indicator under Progress Row */}
+              <div className="mt-2 w-full h-1 bg-zinc-100 rounded-full overflow-hidden relative">
                 {!item.isMediaOnly && (
                   <div
                     className={`absolute inset-y-0 left-0 ${st.airedBar} transition-all duration-200`}
@@ -277,6 +227,42 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
                   style={{ width: `${pct}%` }}
                 />
               </div>
+            </div>
+
+            {/* Middle Area: Only Story Timeline Description (truncated with ellipsis, no scrollbar) */}
+            <div
+              className={`border-y border-zinc-100 flex-1 min-h-0 flex overflow-hidden ${
+                verticalShowcase ? 'items-start justify-end' : 'items-center'
+              } ${isCompact ? 'my-2.5 py-2' : 'my-3.5 py-3'}`}
+            >
+              {item.storyTimelineDesc ? (
+                <p
+                  title={item.storyTimelineDesc}
+                  className={
+                    verticalShowcase
+                      ? 'writing-vertical-rl font-editorial text-zinc-900 leading-relaxed tracking-wider max-h-full overflow-hidden select-text'
+                      : 'font-editorial font-semibold text-zinc-900 leading-snug w-full break-words overflow-hidden select-text'
+                  }
+                  style={{
+                    fontSize: `${verticalShowcase ? titleFontSize : Math.max(16, titleFontSize - 2)}px`,
+                    display: '-webkit-box',
+                    WebkitBoxOrient: 'vertical',
+                    WebkitLineClamp: verticalShowcase
+                      ? Math.max(2, Math.floor((safeWidth - (isCompact ? 32 : 40)) / Math.max(20, titleFontSize * 1.625)))
+                      : Math.max(
+                          2,
+                          Math.floor(
+                            Math.max(44, safeHeight - (isCompact ? 168 : 186)) /
+                              Math.max(20, Math.max(16, titleFontSize - 2) * 1.38)
+                          )
+                        ),
+                  }}
+                >
+                  {item.storyTimelineDesc}
+                </p>
+              ) : (
+                <p className="font-editorial text-sm text-zinc-300">暂无时间线补充描述</p>
+              )}
             </div>
 
             {/* Bottom Footer */}
@@ -328,11 +314,11 @@ export const GridCardView: React.FC<GridCardViewProps> = ({
                   className="p-1 text-zinc-400 hover:text-sky-600 rounded transition-colors"
                   title="编辑作品"
                 >
-                  {isSelected ? (
-                    <Pencil className="w-3.5 h-3.5 text-sky-600" />
-                  ) : (
-                    <Star className="w-3.5 h-3.5 text-amber-400/80 group-hover:text-amber-500" />
-                  )}
+                  <Pencil
+                    className={`w-3.5 h-3.5 transition-colors ${
+                      isSelected ? 'text-sky-600' : 'text-zinc-400 group-hover:text-zinc-600'
+                    }`}
+                  />
                 </button>
               </div>
             </div>

@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignJustify,
   Calendar as CalendarIcon,
+  CalendarDays,
+  Check,
+  ChevronDown,
   FolderTree,
   LayoutGrid,
   Menu,
+  Mic,
   MoveHorizontal,
   MoveVertical,
   PanelLeftOpen,
@@ -55,6 +59,7 @@ import {
   isMediaOnlyFormat,
   recalcWatchedEpFromParts,
   resolveLineageInfo,
+  sortItemsForGrid,
 } from './utils/metrics';
 import {
   addSourceVolumeNote,
@@ -101,9 +106,17 @@ export default function App() {
   const [currentFilter, setCurrentFilter] = useState<FilterStatus>('all');
   const [entryKindFilter, setEntryKindFilter] = useState<EntryKindFilter>('all');
   const [seriesFilter, setSeriesFilter] = useState<string>('all');
+  const [voiceActorFilters, setVoiceActorFilters] = useState<string[]>([]);
+  const [voiceActorMatchMode, setVoiceActorMatchMode] = useState<'or' | 'and'>('or');
+  const [vaMenuOpen, setVaMenuOpen] = useState(false);
+  const [vaSearchQuery, setVaSearchQuery] = useState('');
+  const vaMenuRef = useRef<HTMLDivElement | null>(null);
+  const [yearFilters, setYearFilters] = useState<string[]>([]);
+  const [yearMenuOpen, setYearMenuOpen] = useState(false);
+  const yearMenuRef = useRef<HTMLDivElement | null>(null);
   const [seriesOnly, setSeriesOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [verticalShowcase, setVerticalShowcase] = useState(true);
+  const [verticalShowcase, setVerticalShowcase] = useState(false);
   const [cardScale, setCardScale] = useState(32);
   const [cardWidth, setCardWidth] = useState<number>(() => {
     try {
@@ -132,6 +145,8 @@ export default function App() {
 
   // Selection & Inspector states
   const [selectedId, setSelectedId] = useState<string>(initialStore.animeList[0]?.id || '');
+  const [locatedAnimeId, setLocatedAnimeId] = useState<string>('');
+  const [locateRequest, setLocateRequest] = useState<{ id: string; seq: number } | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -178,15 +193,33 @@ export default function App() {
   }, [cardWidth, cardHeight]);
 
   useEffect(() => {
-    if (!cardSizeMenuOpen) return;
+    if (!cardSizeMenuOpen && !vaMenuOpen && !yearMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (cardSizeMenuRef.current && !cardSizeMenuRef.current.contains(e.target as Node)) {
+      if (cardSizeMenuOpen && cardSizeMenuRef.current && !cardSizeMenuRef.current.contains(e.target as Node)) {
         setCardSizeMenuOpen(false);
+      }
+      if (vaMenuOpen && vaMenuRef.current && !vaMenuRef.current.contains(e.target as Node)) {
+        setVaMenuOpen(false);
+      }
+      if (yearMenuOpen && yearMenuRef.current && !yearMenuRef.current.contains(e.target as Node)) {
+        setYearMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', handleOutside);
     return () => window.removeEventListener('mousedown', handleOutside);
-  }, [cardSizeMenuOpen]);
+  }, [cardSizeMenuOpen, vaMenuOpen, yearMenuOpen]);
+
+  const toggleVoiceActorFilter = useCallback((va: string) => {
+    setVoiceActorFilters((prev) =>
+      prev.includes(va) ? prev.filter((x) => x !== va) : [...prev, va]
+    );
+  }, []);
+
+  const toggleYearFilter = useCallback((year: string) => {
+    setYearFilters((prev) =>
+      prev.includes(year) ? prev.filter((x) => x !== year) : [...prev, year]
+    );
+  }, []);
 
   // Clock & Notifications
   const [nowFormatted, setNowFormatted] = useState<string>(getNowFormatted());
@@ -460,6 +493,33 @@ export default function App() {
     [enrichedAll]
   );
 
+  const voiceActorStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    enrichedAll.forEach((a) => {
+      a.voiceActors.forEach((va) => {
+        counts.set(va, (counts.get(va) || 0) + 1);
+      });
+    });
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'));
+  }, [enrichedAll]);
+
+  const yearStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    enrichedAll.forEach((a) => {
+      const y = a.groupYear || '未指定年份';
+      counts.set(y, (counts.get(y) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([year, count]) => ({ year, count }))
+      .sort((a, b) => {
+        if (a.year === '未指定年份') return 1;
+        if (b.year === '未指定年份') return -1;
+        return parseInt(b.year, 10) - parseInt(a.year, 10);
+      });
+  }, [enrichedAll]);
+
   // Filtered & Sorted Items
   const displayedItems = useMemo(() => {
     const kw = searchQuery.trim().toLowerCase();
@@ -490,6 +550,18 @@ export default function App() {
         if (item.seriesName !== seriesFilter && lvl.parent !== seriesFilter) return false;
       }
 
+      if (voiceActorFilters.length > 0) {
+        const matched =
+          voiceActorMatchMode === 'and'
+            ? voiceActorFilters.every((va) => item.voiceActors.includes(va))
+            : voiceActorFilters.some((va) => item.voiceActors.includes(va));
+        if (!matched) return false;
+      }
+
+      if (yearFilters.length > 0 && !yearFilters.includes(item.groupYear || '未指定年份')) {
+        return false;
+      }
+
       if (seriesOnly && (!item.seriesName || (seriesCountsMap.get(item.seriesName) || 0) < 2)) {
         return false;
       }
@@ -501,6 +573,7 @@ export default function App() {
           item.seriesPartLabel,
           item.storyTimelineDesc,
           item.spinoffAnchorNote,
+          ...item.voiceActors,
           ...item.displayNotes,
           ...item.adaptations.map((a) => `${a.sourceTitle} ${a.rangeText}`),
         ]
@@ -511,6 +584,10 @@ export default function App() {
 
       return true;
     });
+
+    if (viewMode === 'grid') {
+      return sortItemsForGrid(list, sortBy);
+    }
 
     return [...list].sort((a, b) => {
       if (sortBy === 'stockDesc') return b.stockEp - a.stockEp;
@@ -527,9 +604,13 @@ export default function App() {
     currentFilter,
     entryKindFilter,
     seriesFilter,
+    voiceActorFilters,
+    voiceActorMatchMode,
+    yearFilters,
     seriesOnly,
     searchQuery,
     sortBy,
+    viewMode,
     seriesCountsMap,
   ]);
 
@@ -537,6 +618,51 @@ export default function App() {
     () => enrichedAll.find((x) => x.id === selectedId) || displayedItems[0] || enrichedAll[0] || null,
     [enrichedAll, displayedItems, selectedId]
   );
+
+  const handleLocateAnimeInBoard = useCallback(
+    (animeId: string) => {
+      const target = enrichedAll.find((x) => x.id === animeId);
+      if (!target) return;
+      setSelectedId(animeId);
+      setMobileInspectorOpen(false);
+      const isVisible = displayedItems.some((x) => x.id === animeId);
+      if (!isVisible) {
+        setCurrentFilter('all');
+        setEntryKindFilter('all');
+        setSeriesFilter('all');
+        setVoiceActorFilters([]);
+        setYearFilters([]);
+        setSeriesOnly(false);
+        setSearchQuery('');
+        showToast(`已重置筛选并锁定定位「${target.title}」`);
+      } else {
+        showToast(`已锁定定位「${target.title}」`);
+      }
+      setLocateRequest({ id: animeId, seq: Date.now() });
+    },
+    [enrichedAll, displayedItems, showToast]
+  );
+
+  useEffect(() => {
+    if (!locateRequest?.id) return;
+    let clearTimer: number | undefined;
+    const scrollTimer = window.setTimeout(() => {
+      const selector = `[data-anime-card-id="${locateRequest.id}"], [data-anime-row-id="${locateRequest.id}"]`;
+      const el = document.querySelector(selector) as HTMLElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      }
+      setLocatedAnimeId(locateRequest.id);
+      clearTimer = window.setTimeout(() => {
+        setLocatedAnimeId((cur) => (cur === locateRequest.id ? '' : cur));
+      }, 2400);
+    }, 60);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      if (clearTimer) window.clearTimeout(clearTimer);
+    };
+  }, [locateRequest]);
 
   // Item Mutation Actions
   const mutateAnime = useCallback(
@@ -847,6 +973,16 @@ export default function App() {
             onSelectEntryKind={setEntryKindFilter}
             seriesOnly={seriesOnly}
             onToggleSeriesOnly={() => setSeriesOnly((v) => !v)}
+            voiceActors={voiceActorStats}
+            voiceActorFilters={voiceActorFilters}
+            voiceActorMatchMode={voiceActorMatchMode}
+            onToggleVoiceActor={toggleVoiceActorFilter}
+            onChangeVoiceActorMatchMode={setVoiceActorMatchMode}
+            onClearVoiceActors={() => setVoiceActorFilters([])}
+            years={yearStats}
+            yearFilters={yearFilters}
+            onToggleYear={toggleYearFilter}
+            onClearYears={() => setYearFilters([])}
             onOpenShelf={() => {
               setShelfInitialDetailId(null);
               setShelfOpen(true);
@@ -894,6 +1030,16 @@ export default function App() {
               }}
               seriesOnly={seriesOnly}
               onToggleSeriesOnly={() => setSeriesOnly((v) => !v)}
+              voiceActors={voiceActorStats}
+              voiceActorFilters={voiceActorFilters}
+              voiceActorMatchMode={voiceActorMatchMode}
+              onToggleVoiceActor={toggleVoiceActorFilter}
+              onChangeVoiceActorMatchMode={setVoiceActorMatchMode}
+              onClearVoiceActors={() => setVoiceActorFilters([])}
+              years={yearStats}
+              yearFilters={yearFilters}
+              onToggleYear={toggleYearFilter}
+              onClearYears={() => setYearFilters([])}
               onOpenShelf={() => {
                 setMobileSidebarOpen(false);
                 setShelfInitialDetailId(null);
@@ -964,7 +1110,7 @@ export default function App() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索番剧、系列、改编原作… (/)"
+                placeholder="搜索番剧、系列、声优、改编原作… (/)"
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-zinc-400 focus:bg-white transition-colors"
               />
               {searchQuery && (
@@ -1083,6 +1229,214 @@ export default function App() {
                 ))}
               </select>
 
+              {/* Multi-Select Voice Actor Popover */}
+              <div className="relative" ref={vaMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setVaMenuOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors whitespace-nowrap ${
+                    voiceActorFilters.length > 0 || vaMenuOpen
+                      ? 'border-sky-400 bg-sky-50/70 text-sky-900 font-medium'
+                      : 'bg-white border-zinc-200 text-zinc-700 hover:border-zinc-300'
+                  }`}
+                  title="支持多选声优筛选番剧"
+                >
+                  <Mic className={`w-3.5 h-3.5 ${voiceActorFilters.length > 0 ? 'text-sky-600' : 'text-zinc-400'}`} />
+                  <span>
+                    {voiceActorFilters.length === 0
+                      ? `全部声优 (${voiceActorStats.length})`
+                      : voiceActorFilters.length === 1
+                      ? `声优: ${voiceActorFilters[0]}`
+                      : `声优: 已选 ${voiceActorFilters.length} 人${voiceActorMatchMode === 'and' ? '(同台)' : ''}`}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                </button>
+
+                {vaMenuOpen && (
+                  <div className="absolute left-0 top-full mt-2 z-40 w-[290px] bg-white border border-zinc-200 rounded-xl shadow-lg p-3 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-100 pb-2">
+                      <span className="font-semibold text-zinc-900">
+                        声优多选筛选 {voiceActorFilters.length > 0 && `(${voiceActorFilters.length})`}
+                      </span>
+                      {voiceActorFilters.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setVoiceActorFilters([])}
+                          className="text-[11px] text-rose-600 hover:text-rose-800"
+                        >
+                          清空已选
+                        </button>
+                      )}
+                    </div>
+
+                    {voiceActorFilters.length >= 2 && (
+                      <div className="flex items-center justify-between bg-zinc-50 border border-zinc-200/80 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[11px] text-zinc-500">多人匹配逻辑</span>
+                        <div className="inline-flex items-center bg-zinc-200/70 rounded-md p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setVoiceActorMatchMode('or')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                              voiceActorMatchMode === 'or' ? 'bg-white text-sky-700 shadow-xs' : 'text-zinc-600'
+                            }`}
+                          >
+                            匹配任一
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVoiceActorMatchMode('and')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                              voiceActorMatchMode === 'and' ? 'bg-white text-sky-700 shadow-xs' : 'text-zinc-600'
+                            }`}
+                          >
+                            同时参演
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {voiceActorStats.length > 6 && (
+                      <input
+                        type="text"
+                        value={vaSearchQuery}
+                        onChange={(e) => setVaSearchQuery(e.target.value)}
+                        placeholder="搜索声优姓名…"
+                        className="w-full px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs focus:outline-none focus:border-sky-400"
+                      />
+                    )}
+
+                    {voiceActorStats.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400 py-3 text-center">
+                        暂无声优标签（可在编辑番剧中添加）
+                      </p>
+                    ) : (
+                      <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                        {voiceActorStats
+                          .filter(
+                            (va) =>
+                              !vaSearchQuery.trim() ||
+                              va.name.toLowerCase().includes(vaSearchQuery.trim().toLowerCase())
+                          )
+                          .map((va) => {
+                            const checked = voiceActorFilters.includes(va.name);
+                            return (
+                              <button
+                                key={va.name}
+                                type="button"
+                                onClick={() => toggleVoiceActorFilter(va.name)}
+                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+                                  checked
+                                    ? 'bg-sky-50 text-sky-900 font-medium'
+                                    : 'text-zinc-700 hover:bg-zinc-50'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                      checked
+                                        ? 'bg-sky-600 border-sky-600 text-white'
+                                        : 'border-zinc-300 bg-white'
+                                    }`}
+                                  >
+                                    {checked && <Check className="w-3 h-3" />}
+                                  </span>
+                                  <span className="truncate">{va.name}</span>
+                                </span>
+                                <span className="font-mono-num text-[11px] text-zinc-400 shrink-0">
+                                  {va.count} 部
+                                </span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Multi-Select Year Popover */}
+              <div className="relative" ref={yearMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setYearMenuOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors whitespace-nowrap ${
+                    yearFilters.length > 0 || yearMenuOpen
+                      ? 'border-indigo-400 bg-indigo-50/70 text-indigo-900 font-medium'
+                      : 'bg-white border-zinc-200 text-zinc-700 hover:border-zinc-300'
+                  }`}
+                  title="支持多选年份筛选番剧"
+                >
+                  <CalendarDays
+                    className={`w-3.5 h-3.5 ${yearFilters.length > 0 ? 'text-indigo-600' : 'text-zinc-400'}`}
+                  />
+                  <span>
+                    {yearFilters.length === 0
+                      ? `全部年份 (${yearStats.length})`
+                      : yearFilters.length === 1
+                      ? `年份: ${yearFilters[0]}`
+                      : `年份: 已选 ${yearFilters.length} 个`}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                </button>
+
+                {yearMenuOpen && (
+                  <div className="absolute left-0 top-full mt-2 z-40 w-[250px] bg-white border border-zinc-200 rounded-xl shadow-lg p-3 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-100 pb-2">
+                      <span className="font-semibold text-zinc-900">
+                        年份多选筛选 {yearFilters.length > 0 && `(${yearFilters.length})`}
+                      </span>
+                      {yearFilters.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setYearFilters([])}
+                          className="text-[11px] text-rose-600 hover:text-rose-800"
+                        >
+                          清空已选
+                        </button>
+                      )}
+                    </div>
+
+                    {yearStats.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400 py-3 text-center">暂无年份数据</p>
+                    ) : (
+                      <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                        {yearStats.map((y) => {
+                          const checked = yearFilters.includes(y.year);
+                          return (
+                            <button
+                              key={y.year}
+                              type="button"
+                              onClick={() => toggleYearFilter(y.year)}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+                                checked
+                                  ? 'bg-indigo-50 text-indigo-900 font-medium'
+                                  : 'text-zinc-700 hover:bg-zinc-50'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                    checked
+                                      ? 'bg-indigo-600 border-indigo-600 text-white'
+                                      : 'border-zinc-300 bg-white'
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3 h-3" />}
+                                </span>
+                                <span className="font-mono-num truncate">{y.year}</span>
+                              </span>
+                              <span className="font-mono-num text-[11px] text-zinc-400 shrink-0">
+                                {y.count} 部
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Sort Dropdown */}
               <select
                 value={sortBy}
@@ -1095,13 +1449,21 @@ export default function App() {
                 <option value="stockDesc">囤积集数 ↓</option>
               </select>
 
-              {(currentFilter !== 'all' || entryKindFilter !== 'all' || seriesFilter !== 'all' || seriesOnly || searchQuery) && (
+              {(currentFilter !== 'all' ||
+                entryKindFilter !== 'all' ||
+                seriesFilter !== 'all' ||
+                voiceActorFilters.length > 0 ||
+                yearFilters.length > 0 ||
+                seriesOnly ||
+                searchQuery) && (
                 <button
                   type="button"
                   onClick={() => {
                     setCurrentFilter('all');
                     setEntryKindFilter('all');
                     setSeriesFilter('all');
+                    setVoiceActorFilters([]);
+                    setYearFilters([]);
                     setSeriesOnly(false);
                     setSearchQuery('');
                   }}
@@ -1122,7 +1484,7 @@ export default function App() {
                     onChange={(e) => setVerticalShowcase(e.target.checked)}
                     className="rounded border-zinc-300"
                   />
-                  <span>竖排标题样式</span>
+                  <span>竖排描述样式</span>
                 </label>
 
                 <div className="hidden sm:flex items-center gap-2">
@@ -1310,6 +1672,7 @@ export default function App() {
             <GridCardView
               items={displayedItems}
               selectedId={selectedItem?.id || ''}
+              locatedId={locatedAnimeId}
               onSelect={(id) => {
                 setSelectedId(id);
                 setRightInspectorOpen(true);
@@ -1335,6 +1698,8 @@ export default function App() {
               seriesSources={seriesSources}
               sortBy={sortBy}
               selectedId={selectedItem?.id || ''}
+              locatedId={locatedAnimeId}
+              locateRequest={locateRequest}
               nowFormatted={nowFormatted}
               localOpenMode={localOpenMode}
               openerCfg={openerCfg}
@@ -1423,6 +1788,13 @@ export default function App() {
             onSetExtraWatched={handleSetExtraWatched}
             onUpdateExtraEpisodeDetail={handleUpdateExtraEpisodeDetail}
             onJumpSource={handleJumpSource}
+            onLocateInBoard={handleLocateAnimeInBoard}
+            selectedVoiceActors={voiceActorFilters}
+            onFilterByVoiceActor={(va) => {
+              const exists = voiceActorFilters.includes(va);
+              toggleVoiceActorFilter(va);
+              showToast(exists ? `已取消筛选声优「${va}」` : `已加入声优筛选「${va}」`);
+            }}
             onCollapse={() => setRightInspectorOpen(false)}
             onToast={showToast}
           />
@@ -1475,6 +1847,14 @@ export default function App() {
               onSetExtraWatched={handleSetExtraWatched}
               onUpdateExtraEpisodeDetail={handleUpdateExtraEpisodeDetail}
               onJumpSource={handleJumpSource}
+              onLocateInBoard={handleLocateAnimeInBoard}
+              selectedVoiceActors={voiceActorFilters}
+              onFilterByVoiceActor={(va) => {
+                const exists = voiceActorFilters.includes(va);
+                toggleVoiceActorFilter(va);
+                setMobileInspectorOpen(false);
+                showToast(exists ? `已取消筛选声优「${va}」` : `已加入声优筛选「${va}」`);
+              }}
               onCollapse={() => setMobileInspectorOpen(false)}
               onToast={showToast}
             />

@@ -173,6 +173,7 @@ export function getDefaultAnimeList(): AnimeItem[] {
       hiatuses: [],
       links: [{ label: 'B站', url: 'https://bilibili.com' }],
       notes: ['正传第1部：小说与漫画均依附于系列，点击改编标签可直达系列原作'],
+      voiceActors: ['阿部敦', '井口裕香', '佐藤利奈'],
       updatedAt: now - 6000,
     },
     {
@@ -209,6 +210,7 @@ export function getDefaultAnimeList(): AnimeItem[] {
       hiatuses: [],
       links: [{ label: 'B站', url: 'https://bilibili.com' }],
       notes: ['主力一级外传，下挂多部配角「外传的外传」'],
+      voiceActors: ['佐藤利奈', '新井里美', '丰崎爱生', '伊藤加奈惠'],
       updatedAt: now - 5000,
     },
     {
@@ -449,6 +451,7 @@ export function getDefaultAnimeList(): AnimeItem[] {
       hiatuses: [],
       links: [{ label: 'B站', url: 'https://bilibili.com' }],
       notes: ['系列原作依附于系列，点击上方改编区间可直接跳转至对应系列漫画'],
+      voiceActors: ['种崎敦美', '市之濑加那', '小林千晃'],
       updatedAt: now - 1000,
     },
   ];

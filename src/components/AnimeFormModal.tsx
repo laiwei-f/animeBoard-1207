@@ -8,6 +8,7 @@ import {
   GitBranch,
   Layers,
   Link2,
+  Mic,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -39,6 +40,7 @@ import {
   normalizeExtraEpisodes,
   normalizeLinks,
   normalizeNotes,
+  normalizeVoiceActors,
   recalcWatchedEpFromParts,
 } from '../utils/metrics';
 import {
@@ -149,6 +151,8 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
   const [hiatuses, setHiatuses] = useState<HiatusItem[]>([]);
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
+  const [voiceActors, setVoiceActors] = useState<string[]>([]);
+  const [vaInput, setVaInput] = useState('');
   const [preservedEpisodes, setPreservedEpisodes] = useState<AnimeItem['episodes']>([]);
 
   useEffect(() => {
@@ -238,6 +242,8 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
       setHiatuses(Array.isArray(it.hiatuses) ? it.hiatuses.map((h) => ({ ...h })) : []);
       setLinks(normalizeLinks(it));
       setNotes(normalizeNotes(it));
+      setVoiceActors(normalizeVoiceActors(it));
+      setVaInput('');
       setPreservedEpisodes(it.episodes || []);
     } else {
       // Create mode
@@ -291,6 +297,8 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
       setHiatuses([]);
       setLinks([]);
       setNotes([]);
+      setVoiceActors([]);
+      setVaInput('');
       setPreservedEpisodes([]);
     }
   }, [open, preset]);
@@ -304,6 +312,28 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
       ...seriesSources.map((s) => (s.seriesName || '').trim()),
     ].filter(Boolean))
   );
+  const voiceActorOptions = Array.from(
+    new Set(animeList.flatMap((a) => normalizeVoiceActors(a)))
+  ).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+
+  const parseVaTokens = (raw: string) =>
+    raw
+      .split(/[,，、;；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const addVoiceActors = (raw: string) => {
+    const tokens = parseVaTokens(raw);
+    if (tokens.length === 0) return;
+    setVoiceActors((prev) => {
+      const next = [...prev];
+      tokens.forEach((t) => {
+        if (!next.includes(t)) next.push(t);
+      });
+      return next;
+    });
+    setVaInput('');
+  };
 
   // Recompute season part fromEp chains automatically
   const recomputedParts = (() => {
@@ -443,6 +473,7 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
       hiatuses: isPureLit || isCompleted ? [] : hiatuses,
       links: links.filter((l) => l.url.trim()),
       notes: notes.map((n) => n.trim()).filter(Boolean),
+      voiceActors: Array.from(new Set([...voiceActors, ...parseVaTokens(vaInput)].map((v) => v.trim()).filter(Boolean))),
       episodes: preservedEpisodes,
       litSerialStatus,
       litUnit,
@@ -497,6 +528,11 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
         <datalist id="anime-form-series-list">
           {seriesOptions.map((s) => (
             <option key={s} value={s} />
+          ))}
+        </datalist>
+        <datalist id="anime-form-va-list">
+          {voiceActorOptions.map((va) => (
+            <option key={va} value={va} />
           ))}
         </datalist>
 
@@ -648,6 +684,78 @@ export const AnimeFormModal: React.FC<AnimeFormModalProps> = ({
                     className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-indigo-400"
                   />
                 </label>
+              </div>
+
+              {/* Voice Actor Tags Editor */}
+              <div className="bg-sky-50/40 border border-sky-200/80 rounded-lg p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-900">
+                    <Mic className="w-3.5 h-3.5 text-sky-600" />
+                    <span>声优标签（支持回车或逗号/顿号批量添加）</span>
+                  </span>
+                  <span className="text-[11px] text-sky-700/70 font-mono-num">已添 {voiceActors.length} 位</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    list="anime-form-va-list"
+                    value={vaInput}
+                    onChange={(e) => setVaInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addVoiceActors(vaInput);
+                      }
+                    }}
+                    placeholder="输入声优名，如：花泽香菜、早见沙织"
+                    className="flex-1 px-2.5 py-1.5 bg-white border border-sky-200/90 rounded-lg focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addVoiceActors(vaInput)}
+                    disabled={!vaInput.trim()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-sky-600 text-white rounded-lg hover:bg-sky-700 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> 添加声优
+                  </button>
+                </div>
+
+                {voiceActors.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {voiceActors.map((va) => (
+                      <button
+                        key={va}
+                        type="button"
+                        onClick={() => setVoiceActors((prev) => prev.filter((x) => x !== va))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white border border-sky-200 text-sky-900 rounded-md hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 transition-colors"
+                        title="点击移除该声优标签"
+                      >
+                        <span>{va}</span>
+                        <X className="w-3 h-3 opacity-65" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {voiceActorOptions.some((va) => !voiceActors.includes(va)) && (
+                  <div className="flex items-center flex-wrap gap-1.5 pt-1 border-t border-sky-200/50 text-[11px]">
+                    <span className="text-sky-800/70 shrink-0">库内常用：</span>
+                    {voiceActorOptions
+                      .filter((va) => !voiceActors.includes(va))
+                      .slice(0, 10)
+                      .map((va) => (
+                        <button
+                          key={va}
+                          type="button"
+                          onClick={() => addVoiceActors(va)}
+                          className="px-2 py-0.5 bg-white/80 border border-sky-200/70 text-sky-800 rounded hover:bg-sky-600 hover:text-white transition-colors"
+                        >
+                          + {va}
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
 
               {(entryKind !== 'main' || parentAnimeId) && (

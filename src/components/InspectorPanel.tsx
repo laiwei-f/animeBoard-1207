@@ -10,6 +10,8 @@ import {
   GitBranch,
   Info,
   Link2,
+  LocateFixed,
+  Mic,
   PanelRightClose,
   Pencil,
   Plus,
@@ -64,6 +66,9 @@ interface InspectorPanelProps {
     updater: (prev: ExtraEpisodeDetail) => ExtraEpisodeDetail
   ) => void;
   onJumpSource: (sourceId: string, sourceTitle: string) => void;
+  onLocateInBoard?: (id: string) => void;
+  selectedVoiceActors?: string[];
+  onFilterByVoiceActor?: (va: string) => void;
   onCollapse?: () => void;
   onToast: (msg: string) => void;
 }
@@ -99,6 +104,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onSetExtraWatched,
   onUpdateExtraEpisodeDetail,
   onJumpSource,
+  onLocateInBoard,
+  selectedVoiceActors = [],
+  onFilterByVoiceActor,
   onCollapse,
   onToast,
 }) => {
@@ -182,10 +190,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onLocateInBoard && (
+              <button
+                type="button"
+                onClick={() => onLocateInBoard(item.id)}
+                title="锁定并定位到主界面中的当前番剧"
+                className="px-2.5 py-1 text-xs font-medium text-indigo-700 bg-indigo-50/80 hover:bg-indigo-600 hover:text-white border border-indigo-200 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <LocateFixed className="w-3 h-3" /> 锁定
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onEdit(item)}
-              className="px-2.5 py-1 text-xs font-medium text-zinc-700 bg-zinc-50 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200 border border-zinc-200 rounded-md inline-flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1 text-xs font-medium text-zinc-700 bg-zinc-50 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200 border border-zinc-200 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap"
             >
               <Pencil className="w-3 h-3 text-sky-600" /> 编辑
             </button>
@@ -926,6 +944,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
               ) : (
                 <p className="text-xs text-zinc-400">未添加链接</p>
+              )}
+            </div>
+
+            {/* Voice Actors */}
+            <div className="border border-zinc-200 rounded-xl p-4 space-y-2">
+              <div className="text-xs font-semibold text-zinc-800 inline-flex items-center gap-1.5">
+                <Mic className="w-3.5 h-3.5 text-sky-600" />
+                声优阵容
+              </div>
+              {item.voiceActors.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {item.voiceActors.map((va) => {
+                    const active = selectedVoiceActors.includes(va);
+                    return (
+                      <button
+                        key={va}
+                        type="button"
+                        onClick={() => onFilterByVoiceActor?.(va)}
+                        className={`px-2.5 py-1 text-xs font-medium border rounded-md transition-colors ${
+                          active
+                            ? 'bg-sky-600 border-sky-600 text-white'
+                            : 'bg-sky-50/70 border-sky-200/80 text-sky-900 hover:bg-sky-600 hover:text-white'
+                        }`}
+                        title={active ? `取消筛选声优「${va}」` : `加入多选筛选声优「${va}」`}
+                      >
+                        {va}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-400">未添加声优标签（可在编辑中补充）</p>
               )}
             </div>
 

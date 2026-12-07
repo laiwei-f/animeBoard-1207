@@ -167,6 +167,7 @@ export interface AnimeItem {
   link?: string;
   notes: string[];
   note?: string;
+  voiceActors?: string[];
   episodes?: EpisodeInfo[];
   litSerialStatus?: string;
   litUnit?: string;
@@ -262,6 +263,7 @@ export interface EnrichedAnime extends AnimeItem {
   pendingSeasonParts?: PendingSeasonPart[];
   resolvedLinks: LinkItem[];
   displayNotes: string[];
+  voiceActors: string[];
   epSchedule: EpScheduleEntry[];
   lineageChain?: EnrichedAnime[];
   treeIndentDepth?: number;

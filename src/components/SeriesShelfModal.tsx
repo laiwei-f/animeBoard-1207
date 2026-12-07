@@ -23,10 +23,11 @@ import { normalizeLinkList } from '../utils/links';
 import {
   assignSeriesThemes,
   getSeriesTheme,
-  normalizeVolumes,
+  getVolEntries,
   parseSeriesLevels,
   readKindCount,
   readKindTotal,
+  resolveAdaptedVolIndices,
   sourceProgressVerb,
   srcTotalCount,
   srcTotalWatched,
@@ -196,6 +197,18 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
     : [];
 
   const previewAnime = previewAnimeId ? animeList.find((a) => a.id === previewAnimeId) || null : null;
+  const previewMatchedAdaptations =
+    detailSource && previewAnime
+      ? (previewAnime.adaptations || []).filter((ad) => ad.sourceId === detailSource.id)
+      : [];
+  const adaptedVolIdxSet =
+    detailSource && previewAnime
+      ? resolveAdaptedVolIndices(detailSource, previewMatchedAdaptations)
+      : new Set<number>();
+  const previewRangeText = previewMatchedAdaptations
+    .map((ad) => ad.rangeText)
+    .filter(Boolean)
+    .join('、');
 
   const resolveCompareData = (key: string) => {
     if (key.startsWith('src:')) {
@@ -893,14 +906,24 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
                     {previewAnime && (
                       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-400/30 text-white rounded-xl p-4 flex items-center justify-between gap-4 text-xs shadow-lg">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 text-[10px] font-medium">
                               关联动画预览
                             </span>
                             <span className="font-semibold text-sm">{previewAnime.title}</span>
+                            {adaptedVolIdxSet.size > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-sky-500 text-white text-[10px] font-semibold font-mono-num">
+                                已标亮 {adaptedVolIdxSet.size} {detailSource.unit}改编对应卷目
+                              </span>
+                            )}
                           </div>
-                          <div className="text-indigo-200/85 font-mono-num">
-                            状态：{previewAnime.status} · 观看进度：{previewAnime.watchedEp}/{previewAnime.totalEp}集
+                          <div className="text-indigo-200/85 font-mono-num flex items-center gap-2 flex-wrap">
+                            <span>
+                              状态：{previewAnime.status} · 观看进度：{previewAnime.watchedEp}/{previewAnime.totalEp}集
+                            </span>
+                            {previewRangeText && (
+                              <span className="text-sky-300">· 改编区间：{previewRangeText}</span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -972,8 +995,8 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
 
                     {/* Volumes Grouped by Kind */}
                     {(() => {
-                      const vols = normalizeVolumes(detailSource.volumes);
-                      if (vols.length === 0) {
+                      const volEntries = getVolEntries(detailSource);
+                      if (volEntries.length === 0) {
                         return (
                           <div className="text-center py-12 border border-dashed border-emerald-200 rounded-2xl bg-white/75 text-xs text-zinc-500 space-y-2">
                             <BookOpen className="w-6 h-6 text-emerald-500/70 mx-auto" />
@@ -982,13 +1005,17 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
                         );
                       }
 
-                      const activeKinds = VOL_KINDS.filter((k) => vols.some((v) => v.kind === k));
+                      const activeKinds = VOL_KINDS.filter((k) => volEntries.some((v) => v.kind === k));
+                      const hasAdaptedFilter = Boolean(previewAnime && adaptedVolIdxSet.size > 0);
                       return (
                         <div className="space-y-6">
                           {activeKinds.map((k) => {
-                            const list = vols.filter((v) => v.kind === k);
+                            const list = volEntries.filter((v) => v.kind === k);
                             const ks = DETAIL_KIND_STYLES[k];
                             const readInKind = list.filter((v) => v.read).length;
+                            const adaptedInKind = hasAdaptedFilter
+                              ? list.filter((v) => adaptedVolIdxSet.has(v.idx)).length
+                              : 0;
 
                             return (
                               <div key={k} className="space-y-3">
@@ -1001,6 +1028,12 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
                                       style={{ backgroundColor: ks.bar }}
                                     />
                                     <h5 className="font-semibold text-sm text-zinc-900">{k}目录</h5>
+                                    {adaptedInKind > 0 && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-medium font-mono-num">
+                                        <Tv className="w-3 h-3" />
+                                        含本作改编 {adaptedInKind} {detailSource.unit}
+                                      </span>
+                                    )}
                                   </div>
                                   <span
                                     className={`text-xs font-mono-num font-semibold px-2 py-0.5 rounded-md border ${ks.badge}`}
@@ -1015,27 +1048,46 @@ export const SeriesShelfModal: React.FC<SeriesShelfModalProps> = ({
                                     const lbl = volumeLabel(k, volNo, detailSource.unit || '卷');
                                     const noteKey = `${detailSource.id}:${k}:${volNo}`;
                                     const noteVal = noteInputs[noteKey] || '';
+                                    const isAdaptedByPreview = Boolean(
+                                      previewAnime && adaptedVolIdxSet.has(v.idx)
+                                    );
 
                                     return (
                                       <div
                                         key={volNo}
-                                        className={`border rounded-xl p-3.5 space-y-2.5 text-xs transition-all shadow-xs ${
-                                          v.read
-                                            ? 'border-emerald-300/85 bg-gradient-to-br from-emerald-50/85 via-teal-50/40 to-white/95'
-                                            : 'border-zinc-200/90 bg-white/95 hover:border-zinc-300'
+                                        className={`border rounded-xl p-3.5 space-y-2.5 text-xs transition-all ${
+                                          isAdaptedByPreview
+                                            ? v.read
+                                              ? 'border-2 border-sky-500 ring-2 ring-sky-300/60 bg-gradient-to-br from-sky-50/90 via-emerald-50/45 to-white shadow-md'
+                                              : 'border-2 border-sky-500 ring-2 ring-sky-300/60 bg-gradient-to-br from-sky-50/95 via-indigo-50/45 to-white shadow-md'
+                                            : v.read
+                                            ? `border-emerald-300/85 bg-gradient-to-br from-emerald-50/85 via-teal-50/40 to-white/95 shadow-xs ${
+                                                hasAdaptedFilter ? 'opacity-55 hover:opacity-100' : ''
+                                              }`
+                                            : `border-zinc-200/90 bg-white/95 hover:border-zinc-300 shadow-xs ${
+                                                hasAdaptedFilter ? 'opacity-55 hover:opacity-100' : ''
+                                              }`
                                         }`}
                                       >
                                         <div className="flex items-start justify-between gap-2">
                                           <div className="min-w-0">
                                             <span
                                               className={`inline-block font-mono-num font-semibold text-[11px] px-1.5 py-0.5 rounded border mr-1.5 ${
-                                                v.read
+                                                isAdaptedByPreview
+                                                  ? 'bg-sky-600 text-white border-sky-600'
+                                                  : v.read
                                                   ? 'bg-emerald-100/90 text-emerald-800 border-emerald-200'
                                                   : ks.badge
                                               }`}
                                             >
                                               {lbl}
                                             </span>
+                                            {isAdaptedByPreview && (
+                                              <span className="inline-flex items-center gap-1 font-sans font-semibold text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-300 mr-1.5 align-middle">
+                                                <Tv className="w-2.5 h-2.5 text-sky-600" />
+                                                本作改编
+                                              </span>
+                                            )}
                                             <span className="font-semibold text-zinc-900">
                                               {v.name || '未命名'}
                                             </span>
